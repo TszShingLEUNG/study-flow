@@ -4,7 +4,7 @@
 Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge Function
 傳送至 OpenRouter。GitHub／Threads 風格的介面支援深色及淺色。
 
-> **目前狀態（2026-12-10）：**本專案已連結指定 Supabase 專案；兩個 revision
+> **目前狀態（2026-12-10）：**本專案已連結指定 Supabase 專案；三個 revision
 > migration 已套用，`revision-ai` 已部署，並已通過真實帳戶登入及交易回滾的
 > 權限測試。GitHub Pages 已部署至
 > https://tszshingleung.github.io/study-flow/，並已測試真實帳戶登入。
@@ -18,7 +18,7 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 2. 建立課程，設定考試日期及預設題型；之後可在 Edit course 修改。
 3. 一次選擇 1–19 份 PDF 或 PNG/JPEG/WebP 圖片；每個新檔案會成為獨立材料。
    選擇已有材料上傳新版本時，每次只能選一份檔案。PowerPoint 請先匯出成 PDF。
-   每個檔案最多 15 MiB，每份 PDF 最多 50 頁。
+   每個檔案最多 15 MiB，每份 PDF 最多 100 頁。
 4. 瀏覽器逐頁把 PDF 渲染成圖片，Edge Function 將圖片送至 OpenRouter 分析。
    上傳前會顯示總頁數及費用提示，確認後先上傳全部檔案，再逐份分析。原檔
    儲存在 Supabase 私人 bucket；AI 草稿按頁儲存。上傳失敗的檔案會列明；
@@ -37,7 +37,7 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 
 AI 可能讀錯圖片、產生錯誤題目或評分；請對照原檔檢查。分析頁面、生成題目、
 提問及 AI 評分都會傳送內容至 OpenRouter 和選定模型供應商，並可能產生費用；
-不要上傳不允許交給這些服務處理的資料。一批最多可能有 950 頁，逐頁分析會
+不要上傳不允許交給這些服務處理的資料。一批最多可能有 1900 頁，逐頁分析會
 產生多次付費請求。
 失敗重試也可能產生費用。使用前先檢查模型供應商的隱私條款、地區可用性、
 OpenRouter 價格和帳戶額度。
@@ -72,6 +72,8 @@ OpenRouter 價格和帳戶額度。
    `supabase/migrations/202612100002_revision_study.sql`。它新增 revision
    專用表、私人 storage bucket、RLS 規則及原子版本切換函式；請先檢查此專案
    沒有同名 bucket、表或 policy。如已執行，勿重複執行。
+   然後執行 `supabase/migrations/202612100003_revision_page_limit.sql`，將每份
+   PDF 的頁數上限提高至 100 頁。
 3. 確認指定電郵已有已驗證的 Auth 帳戶。密碼與 Travel-planner 共用；
    重設密碼會同時影響 Travel-planner。
 4. 在 Auth → URL Configuration 的 Redirect URLs **新增** GitHub Pages 網址

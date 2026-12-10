@@ -22,6 +22,7 @@ declare
   next_page_id uuid;
   test_path text;
   visible_count integer;
+  boundary_page_count integer;
 begin
   if auth.uid() is null or not public.revision_is_authorized() then
     raise exception 'The authorized account is unavailable';
@@ -29,6 +30,21 @@ begin
 
   insert into public.revision_courses (name) values ('Rollback integration test') returning id into course_id;
   insert into public.revision_materials (course_id, name) values (course_id, 'Rollback test') returning id into material_id;
+  foreach boundary_page_count in array array[50, 51, 100] loop
+    insert into public.revision_material_versions (course_id, material_id, file_path, file_type, page_count)
+    values (course_id, material_id, auth.uid()::text || '/integration-test/boundary-' || boundary_page_count,
+      'application/pdf', boundary_page_count);
+  end loop;
+  foreach boundary_page_count in array array[0, 101] loop
+    begin
+      insert into public.revision_material_versions (course_id, material_id, file_path, file_type, page_count)
+      values (course_id, material_id, auth.uid()::text || '/integration-test/boundary-' || boundary_page_count,
+        'application/pdf', boundary_page_count);
+      raise exception 'Unexpectedly accepted page count %', boundary_page_count;
+    exception when check_violation then
+      null;
+    end;
+  end loop;
   insert into public.revision_material_versions (course_id, material_id, file_path, file_type, page_count)
   values (course_id, material_id, auth.uid()::text || '/integration-test/source', 'application/pdf', 1)
   returning id into version_id;

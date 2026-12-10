@@ -15,9 +15,9 @@ export async function openDocument(file, type) {
   if (type === 'application/pdf') {
     const pdfjs = await loadPdf();
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-    if (pdf.numPages < 1 || pdf.numPages > 50) {
+    if (pdf.numPages < 1 || pdf.numPages > 100) {
       await pdf.destroy();
-      throw new Error('PDF must contain between 1 and 50 pages. Split larger PDFs first.');
+      throw new Error('PDF must contain between 1 and 100 pages. Split larger PDFs first.');
     }
     return {
       count: pdf.numPages,
