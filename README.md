@@ -8,7 +8,8 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 > migration 已套用，`revision-ai` 已部署，並已通過真實帳戶登入及交易回滾的
 > 權限測試。GitHub Pages 已部署至
 > https://tszshingleung.github.io/study-flow/，並已測試真實帳戶登入。
-> OpenRouter 對預設模型的合成圖片測試回傳 403，表示供應商依服務條款拒絕存取；
+> OpenRouter 對 Gemini 2.5 Flash Lite 和 Gemini 3.8 Flash 的合成圖片測試均
+> 回傳 403，表示供應商依服務條款拒絕存取；
 > 請聯絡 OpenRouter 確認帳戶／地區資格。在問題解決前，AI 功能不能使用。
 > 不要嘗試繞過供應商限制。
 
@@ -85,7 +86,7 @@ OpenRouter 價格和帳戶額度。
    保護的資料庫載入已完成、已啟用的頁面。不要使用 service-role key 繞過 RLS。
 6. Edge Function 使用既有的 `OPENROUTER_API_KEY` secret。若已設定，無需重設；
    不要把值貼到聊天、前端或 GitHub。預設模型為
-   `google/gemini-2.5-flash-lite`；如要更換，設定 server-side secret
+   `google/gemini-3.8-flash`；如要更換，設定 server-side secret
    `REVISION_OPENROUTER_MODEL` 為 OpenRouter 的模型 ID。所選模型必須支援圖片。
    上游模型可能變更、限制地區或需付款；請先在 OpenRouter 確認。
 7. 在測試資料下驗證：指定帳戶可正常讀寫；其他已登入和未登入帳戶不能讀寫

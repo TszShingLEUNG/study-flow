@@ -76,7 +76,7 @@ Return JSON only: {"answer":"..."}.`;
       }
     } else return json({ error: 'Unknown action.' }, 400);
 
-    const model = Deno.env.get('REVISION_OPENROUTER_MODEL') || 'google/gemini-2.5-flash-lite';
+    const model = Deno.env.get('REVISION_OPENROUTER_MODEL') || 'google/gemini-3.8-flash';
     const content = image ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image } }] : prompt;
     const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
