@@ -16,11 +16,15 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 
 1. 用已確認的 `26206609@life.hkbu.edu.hk` Travel-planner 帳戶登入。
 2. 建立課程，設定考試日期及預設題型；之後可在 Edit course 修改。
-3. 上傳 PDF 或 PNG/JPEG/WebP 圖片，或選擇已有材料來上傳新版本。
-   PowerPoint 請先匯出成 PDF。每次最多 15 MiB；PDF 最多 50 頁。
+3. 一次選擇 1–19 份 PDF 或 PNG/JPEG/WebP 圖片；每個新檔案會成為獨立材料。
+   選擇已有材料上傳新版本時，每次只能選一份檔案。PowerPoint 請先匯出成 PDF。
+   每個檔案最多 15 MiB，每份 PDF 最多 50 頁。
 4. 瀏覽器逐頁把 PDF 渲染成圖片，Edge Function 將圖片送至 OpenRouter 分析。
-   原檔儲存在 Supabase 私人 bucket；AI 草稿按頁儲存。失敗時可按
-   **Resume analysis** 繼續，已儲存的頁面不會重做。
+   上傳前會顯示總頁數及費用提示，確認後先上傳全部檔案，再逐份分析。原檔
+   儲存在 Supabase 私人 bucket；AI 草稿按頁儲存。上傳失敗的檔案會列明；
+   分析遇錯時會停止餘下分析，已上傳的文件可逐份按 **Resume analysis**
+   繼續，已儲存的頁面不會重做。請在整批完成前保持網站開啟；若中途關閉，
+   尚未上傳的檔案需要重新選擇。
 5. 在 **Review draft** 查看和編輯所有頁面，確認後按 **Activate this version**。
    如果是更新材料，舊版本、原檔和練習紀錄會保留，可按 **View old version**
    查看；新版本的頁面須重新閱讀及標記完成。
@@ -33,7 +37,8 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 
 AI 可能讀錯圖片、產生錯誤題目或評分；請對照原檔檢查。分析頁面、生成題目、
 提問及 AI 評分都會傳送內容至 OpenRouter 和選定模型供應商，並可能產生費用；
-不要上傳不允許交給這些服務處理的資料。逐頁分析 50 頁會產生多次付費請求。
+不要上傳不允許交給這些服務處理的資料。一批最多可能有 950 頁，逐頁分析會
+產生多次付費請求。
 失敗重試也可能產生費用。使用前先檢查模型供應商的隱私條款、地區可用性、
 OpenRouter 價格和帳戶額度。
 此版本沒有自訂伺服器端用量上限；請在 OpenRouter 帳戶設定可用的額度或支出限制，

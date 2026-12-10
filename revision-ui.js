@@ -1,4 +1,5 @@
 import { callAI } from './ai.js';
+import { prepareBatch, processBatch } from './batch-upload.js';
 import { analyzeVersion, openDocument } from './documents.js';
 import { hongKongToday, nextReview } from './study.js';
 
@@ -15,6 +16,7 @@ export function setupStudyFeatures(ctx) {
   let questionType = null;
   let questionReset = null;
   let flashcard = null;
+  let batchRunning = false;
   const busyVersions = new Set();
   const button = (text, handler, primary = false) => {
     const node = ctx.element('button', text, `button ${primary ? 'primary' : 'subtle'}`);
@@ -30,22 +32,73 @@ export function setupStudyFeatures(ctx) {
     return data;
   }
 
-  async function analyze(version, material, file) {
+  async function analyze(version, material, file, { onProgress = (progress) => ctx.message(progress), batch = false, user = ctx.user } = {}) {
     if (busyVersions.has(version.id)) throw new Error('This version is already being analyzed.');
     busyVersions.add(version.id);
     try {
-      await analyzeVersion({ client: ctx.client, user: ctx.user, version, material, file,
-        onProgress: (progress) => ctx.message(progress) });
-      selectedVersion = version.id;
-      await ctx.refresh();
-      ctx.message('Analysis complete. Review and edit the draft before activating it.');
+      await analyzeVersion({ client: ctx.client, user, version, material, file, onProgress });
+      if (!batch) {
+        selectedVersion = version.id;
+        await ctx.refresh();
+        ctx.message('Analysis complete. Review and edit the draft before activating it.');
+      }
     } catch (error) {
+      if (batch) throw new Error(`${error.message} Previously analyzed pages were saved; use Resume to continue.`);
       try { await ctx.refresh(); } catch (refreshError) {
         throw new Error(`${error.message} Could not refresh saved progress: ${refreshError.message}`);
       }
       throw new Error(`${error.message} Previously analyzed pages were saved; use Resume to continue.`);
     } finally {
       busyVersions.delete(version.id);
+    }
+  }
+
+  async function uploadSource(item, user, courseId, existingMaterial) {
+    const id = crypto.randomUUID();
+    const path = `${user.id}/${id}/source`;
+    let material = existingMaterial;
+    let createdMaterial = false;
+    let uploadAttempted = false;
+    let versionAttempted = false;
+    try {
+      uploadAttempted = true;
+      const upload = await ctx.client.storage.from('revision-materials').upload(path, item.file, { contentType: item.file.type });
+      if (upload.error) throw upload.error;
+      if (!material) {
+        const result = await ctx.client.from('revision_materials').insert({ owner_id: user.id, course_id: courseId, name: item.name }).select('*').single();
+        if (result.error) throw result.error;
+        material = result.data;
+        createdMaterial = true;
+      }
+      versionAttempted = true;
+      const result = await ctx.client.from('revision_material_versions').insert({
+        id, owner_id: user.id, course_id: courseId, material_id: material.id,
+        file_path: path, file_type: item.file.type, page_count: item.pageCount
+      }).select('*').single();
+      if (result.error) throw result.error;
+      return { version: result.data, material };
+    } catch (error) {
+      if (versionAttempted) {
+        throw new Error(`${error.message} Version save may have succeeded; the source was preserved. Refresh the materials list before retrying.`);
+      }
+      const cleanupErrors = [];
+      if (uploadAttempted) {
+        try {
+          const cleanup = await ctx.client.storage.from('revision-materials').remove([path]);
+          if (cleanup.error) cleanupErrors.push(`Source cleanup failed: ${cleanup.error.message}`);
+        } catch (cleanupError) {
+          cleanupErrors.push(`Source cleanup failed: ${cleanupError.message}`);
+        }
+      }
+      if (createdMaterial) {
+        try {
+          const cleanup = await ctx.client.from('revision_materials').delete().eq('id', material.id).eq('owner_id', user.id).select('id').single();
+          if (cleanup.error) cleanupErrors.push(`Empty material cleanup failed: ${cleanup.error.message}`);
+        } catch (cleanupError) {
+          cleanupErrors.push(`Empty material cleanup failed: ${cleanupError.message}`);
+        }
+      }
+      throw new Error([error.message, ...cleanupErrors].filter(Boolean).join(' '));
     }
   }
 
@@ -219,6 +272,7 @@ export function setupStudyFeatures(ctx) {
   }
 
   $('upload-button').addEventListener('click', () => {
+    if (batchRunning) { ctx.message('A batch is already in progress.', true); return; }
     $('upload-form').reset();
     const select = $('upload-material');
     select.replaceChildren(new Option('New material', ''));
@@ -230,34 +284,53 @@ export function setupStudyFeatures(ctx) {
   $('upload-form').addEventListener('submit', (event) => {
     event.preventDefault();
     ctx.action(event.submitter, async () => {
-      const file = $('upload-file').files[0];
-      if (!file || file.size > 15 * 1024 * 1024 || !file.size) throw new Error('Choose a non-empty PDF or image up to 15 MB.');
-      const prepared = await openDocument(file, file.type);
-      const count = prepared.count;
-      await prepared.close();
-      let material = ctx.materials.find((item) => item.id === $('upload-material').value && item.course_id === ctx.selectedCourse);
-      if (!material) {
-        const name = $('upload-name').value.trim();
-        if (!name) throw new Error('Enter a name for the new material.');
-        const result = await ctx.client.from('revision_materials').insert({ owner_id: ctx.user.id, course_id: ctx.selectedCourse, name }).select('*').single();
-        if (result.error) throw result.error;
-        material = result.data;
+      if (batchRunning) throw new Error('A batch is already in progress.');
+      const user = ctx.user;
+      const courseId = ctx.selectedCourse;
+      const course = ctx.courses.find((item) => item.id === courseId);
+      if (!user || !course) throw new Error('Sign in and select a course first.');
+      const materialId = $('upload-material').value;
+      const existingMaterial = materialId ? ctx.materials.find((item) => item.id === materialId && item.course_id === courseId) : null;
+      if (materialId && !existingMaterial) throw new Error('The selected material is no longer available.');
+      batchRunning = true;
+      $('upload-button').disabled = true;
+      try {
+        const items = await prepareBatch([...$('upload-file').files], {
+          existingMaterial, customName: $('upload-name').value,
+          inspect: async (file) => {
+            ctx.message(`Checking ${file.name}…`);
+            const document = await openDocument(file, file.type);
+            try { return document.count; } finally { await document.close(); }
+          }
+        });
+        const totalPages = items.reduce((sum, item) => sum + item.pageCount, 0);
+        if (!confirm(`Upload ${items.length} file(s) to ${course.name} and analyze ${totalPages} page(s)?\n\nEach page is sent to OpenRouter and may incur costs. Files are uploaded first, then analyzed one at a time. Keep this page open.`)) { ctx.message('Upload cancelled.'); return; }
+        if (ctx.user?.id !== user.id) throw new Error('Your session changed. Sign in again before uploading.');
+        $('upload-dialog').close();
+        const result = await processBatch(items, {
+          isActive: () => ctx.user?.id === user.id,
+          onProgress: (progress) => ctx.message(progress),
+          upload: (item) => uploadSource(item, user, courseId, existingMaterial),
+          analyze: ({ item, saved }, onProgress) => analyze(saved.version, saved.material, item.file, { onProgress, batch: true, user })
+        });
+        const lines = [`Uploaded ${result.uploaded}/${items.length} files; analyzed ${result.analyzed}/${result.uploaded}.`];
+        if (result.failedUploads.length) {
+          lines.push('Upload failures:', ...result.failedUploads.map((failure) => `• ${failure.name}: ${failure.error}`));
+        }
+        if (result.analysisFailure) lines.push(`Analysis stopped at ${result.analysisFailure.name}: ${result.analysisFailure.error}`);
+        if (result.stopped) lines.push('The session changed, so the batch stopped.');
+        if (result.remainingUploads) lines.push(`${result.remainingUploads} files were not uploaded; select them again.`);
+        if (result.remainingAnalyses) lines.push(`${result.remainingAnalyses} uploaded drafts still need analysis. Use Resume analysis for each draft.`);
+        if (ctx.user?.id === user.id) {
+          try { await ctx.refresh(); } catch (error) { lines.push(`Could not refresh the workspace: ${error.message}`); }
+        }
+        const hasError = result.failedUploads.length > 0 || Boolean(result.analysisFailure) || result.stopped || lines.some((line) => line.startsWith('Could not refresh'));
+        if (!hasError) lines.push('Review each draft before activating it.');
+        ctx.message(lines.join('\n'), hasError);
+      } finally {
+        batchRunning = false;
+        $('upload-button').disabled = false;
       }
-      const id = crypto.randomUUID();
-      const path = `${ctx.user.id}/${id}/source`;
-      const upload = await ctx.client.storage.from('revision-materials').upload(path, file, { contentType: file.type });
-      if (upload.error) throw upload.error;
-      const result = await ctx.client.from('revision_material_versions').insert({
-        id, owner_id: ctx.user.id, course_id: ctx.selectedCourse, material_id: material.id,
-        file_path: path, file_type: file.type, page_count: count
-      }).select('*').single();
-      if (result.error) {
-        const cleanup = await ctx.client.storage.from('revision-materials').remove([path]);
-        if (cleanup.error) throw new Error(`${result.error.message} Uploaded file could not be removed: ${cleanup.error.message}`);
-        throw result.error;
-      }
-      $('upload-dialog').close();
-      await analyze(result.data, material, file);
     });
   });
   $('activate-version').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {

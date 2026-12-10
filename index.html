@@ -92,10 +92,11 @@
   <dialog id="upload-dialog">
     <form id="upload-form" class="dialog-body">
       <div class="dialog-heading"><div><span class="eyebrow">DOCUMENT ANALYSIS</span><h2>Upload material</h2></div><button type="button" class="icon-button" data-close="upload-dialog" aria-label="Close">×</button></div>
-      <p>PDF or image, up to 15 MB and 50 PDF pages. Export PowerPoint to PDF first. Each page is sent to OpenRouter for analysis and may incur costs.</p>
+      <p>Select up to 19 PDFs or images. Each file can be up to 15 MiB and each PDF up to 50 pages. Export PowerPoint to PDF first. Every page sent to OpenRouter may incur costs; keep this page open while uploading and analyzing.</p>
       <label for="upload-material">Material</label><select id="upload-material"><option value="">New material</option></select>
-      <label for="upload-name">Name for new material</label><input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
-      <label for="upload-file">PDF or image</label><input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" required>
+      <label for="upload-name">Name for a single new material</label><input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
+      <p>For multiple new files, each filename becomes its material name. An existing material can only be updated with one file at a time.</p>
+      <label for="upload-file">PDFs or images</label><input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple required>
       <button class="button primary wide" type="submit">Upload and analyze</button>
     </form>
   </dialog>
