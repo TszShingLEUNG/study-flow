@@ -6,9 +6,11 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 
 > **目前狀態（2026-12-10）：**本專案已連結指定 Supabase 專案；兩個 revision
 > migration 已套用，`revision-ai` 已部署，並已通過真實帳戶登入及交易回滾的
-> 權限測試。GitHub Pages 需要另行設定。OpenRouter 對預設模型的合成圖片測試回傳
-> 403，表示供應商依服務條款拒絕存取；請聯絡 OpenRouter 確認帳戶／地區資格，
-> 在問題解決前，AI 功能不能使用。不要嘗試繞過供應商限制。
+> 權限測試。GitHub Pages 已部署至
+> https://tszshingleung.github.io/study-flow/，並已測試真實帳戶登入。
+> OpenRouter 對預設模型的合成圖片測試回傳 403，表示供應商依服務條款拒絕存取；
+> 請聯絡 OpenRouter 確認帳戶／地區資格。在問題解決前，AI 功能不能使用。
+> 不要嘗試繞過供應商限制。
 
 ## 功能及使用方法
 
@@ -53,7 +55,8 @@ OpenRouter 價格和帳戶額度。
 ## 設定 Supabase
 
 以下為新專案或重設後的設定說明；指定的現有專案已完成步驟 1–3 和 5–7 的
-初步部署／權限測試。**不要重複套用 migration。**修改共用專案前，先備份並
+初步部署／權限測試；GitHub Pages 的重新導向網址亦已加入，但密碼重設流程
+尚未測試。**不要重複套用 migration。**修改共用專案前，先備份並
 檢查 SQL。以下操作不應更改 Travel-planner 的表、Auth 註冊設定或其他使用者。
 
 1. 在 Supabase SQL Editor 檢查 `select to_regclass('public.revision_courses');`。
