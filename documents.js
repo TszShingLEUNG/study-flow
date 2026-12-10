@@ -1,0 +1,87 @@
+import { callAI } from './ai.js';
+
+const pdfVersion = '4.10.38';
+let pdfLibrary;
+
+async function loadPdf() {
+  if (!pdfLibrary) {
+    pdfLibrary = await import(`https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfVersion}/build/pdf.min.mjs`);
+    pdfLibrary.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfVersion}/build/pdf.worker.min.mjs`;
+  }
+  return pdfLibrary;
+}
+
+export async function openDocument(file, type) {
+  if (type === 'application/pdf') {
+    const pdfjs = await loadPdf();
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    if (pdf.numPages < 1 || pdf.numPages > 50) {
+      await pdf.destroy();
+      throw new Error('PDF must contain between 1 and 50 pages. Split larger PDFs first.');
+    }
+    return {
+      count: pdf.numPages,
+      async image(number) {
+        const page = await pdf.getPage(number);
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(2, 1600 / Math.max(base.width, base.height)) });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d', { alpha: false });
+        await page.render({ canvasContext: context, viewport }).promise;
+        const image = canvas.toDataURL('image/jpeg', 0.82);
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+        return image;
+      },
+      close: () => pdf.destroy()
+    };
+  }
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) throw new Error('Upload a PDF, PNG, JPEG or WebP image. Export PowerPoint to PDF first.');
+  const bitmap = await createImageBitmap(file);
+  return {
+    count: 1,
+    async image() {
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d', { alpha: false });
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const image = canvas.toDataURL('image/jpeg', 0.82);
+      canvas.width = 0;
+      canvas.height = 0;
+      return image;
+    },
+    close: async () => bitmap.close()
+  };
+}
+
+export async function analyzeVersion({ client, user, version, material, file, onProgress }) {
+  const document = await openDocument(file, version.file_type);
+  try {
+    if (document.count !== version.page_count) throw new Error('Source page count has changed; upload a new version.');
+    const existing = await client.from('revision_pages').select('source_page').eq('version_id', version.id);
+    if (existing.error) throw existing.error;
+    const done = new Set(existing.data.map((page) => page.source_page));
+    for (let number = 1; number <= document.count; number++) {
+      if (done.has(number)) continue;
+      onProgress(`Analyzing page ${number} of ${document.count}…`);
+      const image = await document.image(number);
+      const result = await callAI(client, { action: 'analyze', image });
+      const { error } = await client.from('revision_pages').insert({
+        owner_id: user.id, course_id: version.course_id, version_id: version.id,
+        active: false, completed: false, source_name: material.name, source_page: number,
+        title: result.title.trim(), topic: result.topic.trim(), content: result.content.trim(),
+        chinese_explanation: result.chinese_explanation.trim()
+      });
+      if (error) throw error;
+    }
+  } finally {
+    await document.close();
+  }
+}

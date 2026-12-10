@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#171717">
+  <title>Study Flow</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
+  <script src="./config.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">S</span><span>Study Flow<small>Your revision space</small></span></div>
+    <div class="header-actions">
+      <button id="theme-button" class="icon-button" type="button" aria-label="Toggle light and dark theme">◐</button>
+      <button id="sign-out" class="button subtle" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <main class="shell">
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <section id="auth-view" class="auth-layout">
+      <div class="intro">
+        <span class="eyebrow">YOUR PERSONAL REVISION SPACE</span>
+        <h1>Small steps.<br><span>Stronger memory.</span></h1>
+        <p>Organise your courses, build knowledge one page at a time, and prepare for exam day.</p>
+        <div class="intro-card"><span>✦</span><div><strong>Made for your learning</strong><p>English notes, with Chinese explanations whenever you need them.</p></div></div>
+      </div>
+      <div class="card auth-card">
+        <span class="eyebrow">WELCOME BACK</span>
+        <h2>Sign in</h2>
+        <p>Use your existing Travel-planner account.</p>
+        <form id="login-form">
+          <label for="email">Email</label>
+          <input id="email" type="email" value="26206609@life.hkbu.edu.hk" autocomplete="username" required>
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button class="button primary wide" type="submit">Sign in <span>→</span></button>
+        </form>
+        <button id="reset-request" class="text-button" type="button">Forgot your password?</button>
+        <p class="fineprint">Only the authorised account can access revision data.</p>
+      </div>
+    </section>
+    <section id="recovery-view" class="narrow card" hidden>
+      <span class="eyebrow">ACCOUNT RECOVERY</span>
+      <h2>Choose a new password</h2>
+      <p>This changes the password for your shared Travel-planner account too.</p>
+      <form id="recovery-form">
+        <label for="new-password">New password</label>
+        <input id="new-password" type="password" autocomplete="new-password" minlength="8" required>
+        <button class="button primary wide" type="submit">Update password</button>
+      </form>
+    </section>
+    <section id="app-view" hidden>
+      <div class="welcome">
+        <div><span class="eyebrow">YOUR LEARNING DASHBOARD</span><h1>Let's make progress<span class="accent">.</span></h1><p>One page at a time. You've got this.</p></div>
+        <button id="new-course-button" class="button primary" type="button">＋ New course</button>
+      </div>
+      <div class="summary-grid">
+        <div class="summary card"><span class="summary-icon blue">▤</span><div><span>Courses</span><strong id="course-count">0</strong></div></div>
+        <div class="summary card"><span class="summary-icon green">✓</span><div><span>Pages reviewed</span><strong id="page-count">0</strong></div></div>
+        <div class="summary card"><span class="summary-icon purple">◷</span><div><span>Next exam</span><strong id="next-exam">—</strong></div></div>
+      </div>
+      <div class="section-heading"><div><span class="eyebrow">YOUR LIBRARY</span><h2>My courses</h2></div></div>
+      <div id="course-list" class="course-grid"></div>
+      <section id="course-detail" class="detail" hidden>
+        <div class="section-heading detail-heading"><div><span class="eyebrow">COURSE WORKSPACE</span><h2 id="detail-title"></h2><p id="detail-meta"></p></div><div class="toolbar"><button id="edit-course-button" class="button subtle" type="button">Edit course</button><button id="new-page-button" class="button subtle" type="button">＋ Add page</button><button id="upload-button" class="button primary" type="button">＋ Upload material</button></div></div>
+        <div class="dashboard-grid">
+          <div class="card progress-card"><div class="progress-label"><span>Reading progress</span><strong id="reading-progress">0%</strong></div><div class="progress-track"><div id="progress-bar"></div></div><p id="mastery-progress"></p></div>
+          <div class="card progress-card"><div class="progress-label"><span>Today's plan</span><strong>HK time</strong></div><p id="today-plan"></p><div class="toolbar"><button id="practice-button" class="button primary" type="button">Practice</button><button id="flashcard-button" class="button subtle" type="button">Flashcards</button><button id="ask-button" class="button subtle" type="button">Ask AI</button></div></div>
+        </div>
+        <div class="section-heading"><div><span class="eyebrow">YOUR SOURCES</span><h3>Materials and versions</h3></div></div>
+        <div id="material-list" class="page-list"></div>
+        <section id="draft-review" hidden><div class="section-heading"><div><span class="eyebrow">MATERIAL VERSION</span><h3 id="draft-title"></h3><p id="draft-instructions"></p></div><button id="activate-version" class="button primary" type="button">Activate this version</button></div><div id="draft-pages" class="page-list"></div></section>
+        <div class="section-heading"><div><span class="eyebrow">STUDY MATERIAL</span><h3>Knowledge pages</h3></div><label class="filter-label" for="page-sort">View by <select id="page-sort"><option value="source">Source page</option><option value="topic">Topic</option></select></label></div>
+        <div id="page-list" class="page-list"></div>
+        <div class="section-heading"><div><span class="eyebrow">LEARN FROM MISTAKES</span><h3>Recent attempts</h3></div></div><div id="attempt-list" class="page-list"></div>
+      </section>
+    </section>
+  </main>
+  <dialog id="course-dialog">
+    <form id="course-form" class="dialog-body">
+      <div class="dialog-heading"><div><span class="eyebrow">COURSE SETTINGS</span><h2 id="course-dialog-title">Create a course</h2></div><button type="button" class="icon-button" data-close="course-dialog" aria-label="Close">×</button></div>
+      <label for="course-name">Course name</label><input id="course-name" maxlength="120" required placeholder="e.g. Computer Organisation">
+      <label for="exam-date">Exam date <span class="muted">(optional)</span></label><input id="exam-date" type="date">
+      <fieldset><legend>Default question types</legend><div class="check-grid"><label><input type="checkbox" name="question-type" value="multiple_choice" checked> Multiple choice</label><label><input type="checkbox" name="question-type" value="true_false" checked> True / false</label><label><input type="checkbox" name="question-type" value="short_answer" checked> Short answer</label><label><input type="checkbox" name="question-type" value="long_answer" checked> Long answer</label></div></fieldset>
+      <button class="button primary wide" type="submit">Save course</button>
+    </form>
+  </dialog>
+  <dialog id="upload-dialog">
+    <form id="upload-form" class="dialog-body">
+      <div class="dialog-heading"><div><span class="eyebrow">DOCUMENT ANALYSIS</span><h2>Upload material</h2></div><button type="button" class="icon-button" data-close="upload-dialog" aria-label="Close">×</button></div>
+      <p>PDF or image, up to 15 MB and 50 PDF pages. Export PowerPoint to PDF first. Each page is sent to OpenRouter for analysis and may incur costs.</p>
+      <label for="upload-material">Material</label><select id="upload-material"><option value="">New material</option></select>
+      <label for="upload-name">Name for new material</label><input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
+      <label for="upload-file">PDF or image</label><input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" required>
+      <button class="button primary wide" type="submit">Upload and analyze</button>
+    </form>
+  </dialog>
+  <dialog id="practice-dialog">
+    <div class="dialog-body">
+      <div class="dialog-heading"><div><span class="eyebrow">ACTIVE RECALL</span><h2>Practice</h2></div><button type="button" class="icon-button" data-close="practice-dialog" aria-label="Close">×</button></div>
+      <label for="practice-page">Reviewed knowledge page</label><select id="practice-page"></select>
+      <label for="practice-type">Question type</label><select id="practice-type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True / false</option><option value="short_answer">Short answer</option><option value="long_answer">Long answer</option></select>
+      <button id="generate-question" class="button primary wide" type="button">Generate question</button>
+      <form id="answer-form" hidden><div id="question-area"></div><button class="button primary wide" type="submit">Check answer</button></form>
+      <div id="answer-feedback" class="feedback" aria-live="polite" hidden></div>
+    </div>
+  </dialog>
+  <dialog id="flashcard-dialog"><div class="dialog-body">
+    <div class="dialog-heading"><div><span class="eyebrow">SPACED REPETITION</span><h2>Flashcard</h2></div><button type="button" class="icon-button" data-close="flashcard-dialog" aria-label="Close">×</button></div>
+    <p id="flashcard-prompt"></p><button id="reveal-flashcard" class="button subtle" type="button">Reveal answer</button><div id="flashcard-answer" class="feedback" hidden></div>
+    <div id="flashcard-ratings" class="toolbar" hidden><button type="button" class="button subtle" data-rating="0">Again</button><button type="button" class="button primary" data-rating="1">Remembered</button></div>
+  </div></dialog>
+  <dialog id="ask-dialog"><form id="ask-form" class="dialog-body">
+    <div class="dialog-heading"><div><span class="eyebrow">ASK ABOUT YOUR NOTES</span><h2>Ask AI</h2></div><button type="button" class="icon-button" data-close="ask-dialog" aria-label="Close">×</button></div>
+    <p>Answers are based on one reviewed page and may be imperfect. Questions are not saved.</p>
+    <label for="ask-page">Reviewed knowledge page</label><select id="ask-page"></select>
+    <label for="ask-question">Your question</label><textarea id="ask-question" rows="4" maxlength="4000" required></textarea>
+    <button class="button primary wide" type="submit">Ask</button><div id="ask-answer" class="feedback" aria-live="polite" hidden></div>
+  </form></dialog>
+  <dialog id="page-dialog">
+    <form id="page-form" class="dialog-body">
+      <div class="dialog-heading"><div><span class="eyebrow">KNOWLEDGE PAGE</span><h2 id="page-dialog-title">Add a page</h2></div><button type="button" class="icon-button" data-close="page-dialog" aria-label="Close">×</button></div>
+      <label for="page-title">Title</label><input id="page-title" maxlength="160" required>
+      <label for="page-topic">Topic <span class="muted">(optional)</span></label><input id="page-topic" maxlength="120">
+      <label for="page-source">Source or lecture <span class="muted">(optional)</span></label><input id="page-source" maxlength="160" placeholder="e.g. Lecture 1">
+      <label for="page-number">Page / slide number <span class="muted">(optional)</span></label><input id="page-number" type="number" min="1" max="100000">
+      <label for="page-content">English notes</label><textarea id="page-content" rows="6" required></textarea>
+      <label for="page-chinese">Chinese explanation <span class="muted">(optional)</span></label><textarea id="page-chinese" rows="4" placeholder="重要詞彙或概念的中文解釋"></textarea>
+      <button class="button primary wide" type="submit">Save page</button>
+    </form>
+  </dialog>
+  <noscript>JavaScript is required to use Study Flow.</noscript>
+</body>
+</html>
