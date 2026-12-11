@@ -304,7 +304,7 @@ export function setupStudyFeatures(ctx) {
           }
         });
         const totalPages = items.reduce((sum, item) => sum + item.pageCount, 0);
-        if (!confirm(`Upload ${items.length} file(s) to ${course.name} and analyze ${totalPages} page(s)?\n\nEach page is sent to OpenRouter and may incur costs. Files are uploaded first, then analyzed one at a time. Keep this page open.`)) { ctx.message('Upload cancelled.'); return; }
+        if (!confirm(`Upload ${items.length} file(s) to ${course.name} and analyze ${totalPages} page(s)?\n\nText is sent to OpenRouter in batches of up to 10 pages. Pages with sparse text, images or detected math are sent as images. Requests may incur costs; check the draft against the original. Files are uploaded first, then analyzed one at a time. Keep this page open.`)) { ctx.message('Upload cancelled.'); return; }
         if (ctx.user?.id !== user.id) throw new Error('Your session changed. Sign in again before uploading.');
         $('upload-dialog').close();
         const result = await processBatch(items, {

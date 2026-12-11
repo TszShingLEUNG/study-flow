@@ -1,4 +1,5 @@
 import { callAI } from './ai.js';
+import { needsImage, processDocumentPages } from './analysis-batch.js';
 
 const pdfVersion = '4.10.38';
 let pdfLibrary;
@@ -21,6 +22,24 @@ export async function openDocument(file, type) {
     }
     return {
       count: pdf.numPages,
+      async inspect(number) {
+        const page = await pdf.getPage(number);
+        try {
+          const content = await page.getTextContent();
+          const text = content.items.map((item) => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
+          const operations = await page.getOperatorList();
+          const imageOps = new Set([
+            pdfjs.OPS.paintImageXObject, pdfjs.OPS.paintInlineImageXObject,
+            pdfjs.OPS.paintImageMaskXObject, pdfjs.OPS.paintImageXObjectRepeat,
+            pdfjs.OPS.paintImageMaskXObjectRepeat, pdfjs.OPS.paintInlineImageXObjectGroup,
+            pdfjs.OPS.paintImageMaskXObjectGroup
+          ].filter((operation) => operation !== undefined));
+          const hasImages = operations.fnArray.some((operation) => imageOps.has(operation));
+          return { text, useImage: needsImage(text, hasImages) };
+        } finally {
+          page.cleanup();
+        }
+      },
       async image(number) {
         const page = await pdf.getPage(number);
         const base = page.getViewport({ scale: 1 });
@@ -43,6 +62,7 @@ export async function openDocument(file, type) {
   const bitmap = await createImageBitmap(file);
   return {
     count: 1,
+    async inspect() { return { text: '', useImage: true }; },
     async image() {
       const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
@@ -68,19 +88,23 @@ export async function analyzeVersion({ client, user, version, material, file, on
     const existing = await client.from('revision_pages').select('source_page').eq('version_id', version.id);
     if (existing.error) throw existing.error;
     const done = new Set(existing.data.map((page) => page.source_page));
-    for (let number = 1; number <= document.count; number++) {
-      if (done.has(number)) continue;
-      onProgress(`Analyzing page ${number} of ${document.count}…`);
-      const image = await document.image(number);
-      const result = await callAI(client, { action: 'analyze', image });
-      const { error } = await client.from('revision_pages').insert({
+    await processDocumentPages({
+      count: document.count, done, onProgress,
+      inspect: (number) => document.inspect(number),
+      image: (number) => document.image(number),
+      analyzeText: async (pages) => (await callAI(client, { action: 'analyze_batch', pages })).pages,
+      analyzeImage: (image) => callAI(client, { action: 'analyze', image }),
+      async save(results) {
+        const rows = results.map((result) => ({
         owner_id: user.id, course_id: version.course_id, version_id: version.id,
-        active: false, completed: false, source_name: material.name, source_page: number,
+        active: false, completed: false, source_name: material.name, source_page: result.number,
         title: result.title.trim(), topic: result.topic.trim(), content: result.content.trim(),
         chinese_explanation: result.chinese_explanation.trim()
-      });
-      if (error) throw error;
-    }
+        }));
+        const { error } = await client.from('revision_pages').insert(rows);
+        if (error) throw error;
+      }
+    });
   } finally {
     await document.close();
   }
