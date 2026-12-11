@@ -11,6 +11,7 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 > OpenRouter 對 Gemini 2.5 Flash Lite 和 Gemini 3.8 Flash 的合成圖片測試均
 > 回傳 403。現時預設使用 Kimi K3.1 Pro；已用合成資料成功測試圖片分析、
 > 短答題生成和 AI 評分。其他題型及真實講義仍需要實際測試。
+> 2026-12-11 已新增並部署刪除資料所需的 revision 函式。
 
 ## 功能及使用方法
 
@@ -38,6 +39,11 @@ Travel-planner 現有的 Supabase 專案；AI 請求經獨立的 Supabase Edge F
 7. **Practice** 支援四種題型；選擇題和是非題自動批改，長短答由 AI 評分並
    提供中文意見。可在近期紀錄重做錯題。**Ask AI** 可就一頁已完成知識提問；
    問答不會儲存。**Flashcards** 使用頁面標題作提示、內容作答案。
+8. 在課程工作區按 **Delete course**，或在材料旁按 **Delete material**。
+   確認後會永久刪除該課程或材料的所有相關版本、原始檔案、知識頁和練習／複習
+   紀錄，不能復原；刪除課程也會移除手動建立的頁面。刪除前先關閉使用同一帳戶
+   的其他分頁，並等待上傳及分析完成。若刪除失敗，部分原檔可能已被移除；
+   請重新整理並重試，直到顯示刪除完成。
 
 AI 可能讀錯圖片、產生錯誤題目或評分；請對照原檔檢查。分析頁面、生成題目、
 提問及 AI 評分都會傳送內容至 OpenRouter 和選定模型供應商，並可能產生費用；
@@ -78,6 +84,8 @@ OpenRouter 價格和帳戶額度。
    沒有同名 bucket、表或 policy。如已執行，勿重複執行。
    然後執行 `supabase/migrations/202612100003_revision_page_limit.sql`，將每份
    PDF 的頁數上限提高至 100 頁。
+   最後執行 `supabase/migrations/202612110001_revision_delete_data.sql`，新增
+   刪除資料所需的原子資料庫函式；此 migration 不會自行刪除資料。
 3. 確認指定電郵已有已驗證的 Auth 帳戶。密碼與 Travel-planner 共用；
    重設密碼會同時影響 Travel-planner。
 4. 在 Auth → URL Configuration 的 Redirect URLs **新增** GitHub Pages 網址

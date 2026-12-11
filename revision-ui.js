@@ -1,6 +1,7 @@
 import { callAI } from './ai.js';
 import { prepareBatch, processBatch } from './batch-upload.js';
 import { analyzeVersion, openDocument } from './documents.js';
+import { deleteRevisionData } from './delete-data.js';
 import { hongKongToday, nextReview } from './study.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ export function setupStudyFeatures(ctx) {
   let questionReset = null;
   let flashcard = null;
   let batchRunning = false;
+  let deleting = false;
   const busyVersions = new Set();
   const button = (text, handler, primary = false) => {
     const node = ctx.element('button', text, `button ${primary ? 'primary' : 'subtle'}`);
@@ -33,6 +35,7 @@ export function setupStudyFeatures(ctx) {
   }
 
   async function analyze(version, material, file, { onProgress = (progress) => ctx.message(progress), batch = false, user = ctx.user } = {}) {
+    if (deleting) throw new Error('Wait for deletion to finish before analyzing.');
     if (busyVersions.has(version.id)) throw new Error('This version is already being analyzed.');
     busyVersions.add(version.id);
     try {
@@ -113,6 +116,39 @@ export function setupStudyFeatures(ctx) {
     if (error) throw error;
   }
 
+  async function deleteItem(kind, item) {
+    if (deleting || batchRunning || busyVersions.size) {
+      throw new Error('Wait for the current upload, analysis or deletion to finish.');
+    }
+    const description = kind === 'course'
+      ? 'all its materials, original files, versions, knowledge pages and practice history'
+      : 'all its original files, versions, knowledge pages and practice history';
+    if (!confirm(`Permanently delete ${kind} "${item.name}" and ${description}?\n\nThis cannot be undone. Close other tabs using this account before continuing.`)) return;
+    const user = ctx.user;
+    if (!user) throw new Error('Sign in before deleting.');
+    deleting = true;
+    $('app-view').inert = true;
+    try {
+      ctx.message(`Deleting ${kind} and original files…`);
+      try {
+        await deleteRevisionData(ctx.client, user.id, kind, item.id);
+      } catch (error) {
+        try { await ctx.refresh(); } catch (refreshError) {
+          throw new Error(`${error.message} Could not refresh the workspace: ${refreshError.message}`);
+        }
+        throw error;
+      }
+      selectedVersion = null;
+      try { await ctx.refresh(); } catch (error) {
+        throw new Error(`${kind === 'course' ? 'Course' : 'Material'} deleted, but the workspace could not refresh: ${error.message}`);
+      }
+      ctx.message(`${kind === 'course' ? 'Course' : 'Material'} deleted.`);
+    } finally {
+      deleting = false;
+      $('app-view').inert = false;
+    }
+  }
+
   function render() {
     const list = $('material-list');
     list.replaceChildren();
@@ -120,7 +156,12 @@ export function setupStudyFeatures(ctx) {
     if (!materials.length) list.append(ctx.element('div', 'No materials yet. Upload a PDF or image to get started.', 'empty card'));
     for (const material of materials) {
       const card = ctx.element('article', undefined, 'material-row card');
-      card.append(ctx.element('strong', material.name));
+      const heading = ctx.element('div', undefined, 'material-heading');
+      const deleteButton = button('Delete material', async () => deleteItem('material', material));
+      deleteButton.className = 'button danger';
+      deleteButton.setAttribute('aria-label', `Delete material ${material.name}`);
+      heading.append(ctx.element('strong', material.name), deleteButton);
+      card.append(heading);
       const versions = ctx.versions.filter((version) => version.material_id === material.id);
       if (!versions.length) card.append(ctx.element('p', 'No uploaded versions. Choose this material when uploading to add one.'));
       for (const version of versions) {
@@ -272,6 +313,7 @@ export function setupStudyFeatures(ctx) {
   }
 
   $('upload-button').addEventListener('click', () => {
+    if (deleting) { ctx.message('Wait for deletion to finish.', true); return; }
     if (batchRunning) { ctx.message('A batch is already in progress.', true); return; }
     $('upload-form').reset();
     const select = $('upload-material');
@@ -284,7 +326,7 @@ export function setupStudyFeatures(ctx) {
   $('upload-form').addEventListener('submit', (event) => {
     event.preventDefault();
     ctx.action(event.submitter, async () => {
-      if (batchRunning) throw new Error('A batch is already in progress.');
+      if (deleting || batchRunning) throw new Error('Wait for the current upload or deletion to finish.');
       const user = ctx.user;
       const courseId = ctx.selectedCourse;
       const course = ctx.courses.find((item) => item.id === courseId);
@@ -333,6 +375,11 @@ export function setupStudyFeatures(ctx) {
       }
     });
   });
+  $('delete-course-button').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
+    const course = ctx.courses.find((item) => item.id === ctx.selectedCourse);
+    if (!course) throw new Error('Select a course first.');
+    await deleteItem('course', course);
+  }));
   $('activate-version').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     if (!selectedVersion) throw new Error('Select a draft first.');
     if (!confirm('Activate this version? Existing active pages will be archived, and the new pages will start as not reviewed.')) return;

@@ -31,6 +31,9 @@ p { color: var(--muted); line-height: 1.65; }
 .primary { background: #24292f; color: white; }
 .primary:hover { background: #444c56; }
 .subtle { background: var(--primary-soft); color: var(--primary); }
+.danger { background: var(--primary-soft); color: #c9372c; }
+:root[data-theme="dark"] .danger { color: #ff8a80; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .danger { color: #ff8a80; } }
 .wide { width: 100%; }
 .icon-button { min-width: 40px; min-height: 40px; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 10px; font-size: 20px; }
 .auth-layout { min-height: 65vh; display: grid; grid-template-columns: 1fr 410px; gap: 10%; align-items: center; }
@@ -84,6 +87,8 @@ dialog { padding: 0; border: 1px solid var(--border); border-radius: 18px; backg
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .progress-card .toolbar { margin-top: 14px; }
 .material-row { padding: 18px 20px; }.material-row p { margin: 5px 0 12px; font-size: 13px; }
+.material-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.material-heading strong { min-width: 0; overflow-wrap: anywhere; }.material-heading button { flex-shrink: 0; }
 .feedback { background: var(--primary-soft); border-radius: 10px; padding: 14px; margin-top: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-choice { display: flex; gap: 8px; align-items: start; font-weight: 400; }
 .question-choice input { margin-top: 4px; }

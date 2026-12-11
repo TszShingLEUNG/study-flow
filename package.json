@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node dev-server.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check app.js && node --check study.js && node --check ai.js && node --check documents.js && node --check analysis-batch.js && node --check batch-upload.js && node --check revision-ui.js && node --check dev-server.js && node --check supabase/functions/revision-ai/index.ts"
+    "check": "node --check app.js && node --check study.js && node --check ai.js && node --check documents.js && node --check analysis-batch.js && node --check batch-upload.js && node --check delete-data.js && node --check revision-ui.js && node --check dev-server.js && node --check supabase/functions/revision-ai/index.ts"
   },
   "devDependencies": {
     "supabase": "^3.6.0"
