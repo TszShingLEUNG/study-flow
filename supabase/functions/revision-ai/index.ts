@@ -151,6 +151,13 @@ Return JSON only: {"answer":"..."}.`;
       const attempt = attempts[attemptIndex];
       const promptText = prompt + attempt.suffix;
       const content = image ? [{ type: 'text', text: promptText }, { type: 'image_url', image_url: { url: image } }] : promptText;
+      const requestBody: Record<string, unknown> = {
+        model,
+        messages: [{ role: 'user', content }],
+        max_tokens: attempt.maxTokens,
+        temperature: 0.2,
+      };
+      if (attempt.effort) requestBody.reasoning = { effort: attempt.effort };
       const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -159,13 +166,7 @@ Return JSON only: {"answer":"..."}.`;
           'HTTP-Referer': 'https://tszshingleung.github.io/study-flow/',
           'X-Title': 'Study Flow',
         },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content }],
-          max_tokens: attempt.maxTokens,
-          temperature: 0.2,
-          reasoning: { effort: attempt.effort },
-        }),
+        body: JSON.stringify(requestBody),
         signal: AbortSignal.timeout(90_000),
       });
       if (!upstream.ok) {
@@ -176,12 +177,23 @@ Return JSON only: {"answer":"..."}.`;
         } catch {
           // Some providers return a non-JSON error body.
         }
+        if (upstream.status === 400 && attemptIndex === 0 && /reasoning/i.test(reason)) {
+          attempts[1].effort = '';
+          continue;
+        }
+        console.error('revision-ai upstream error', { status: upstream.status, action: input.action, reason: reason.slice(0, 120) });
         return json({ error: formatProviderError(upstream.status, reason) }, 502);
       }
       const result = await upstream.json();
       const choice = result.choices?.[0];
       const response = choice?.message?.content;
       if (typeof response !== 'string' || !response.trim()) {
+        console.error('revision-ai empty content', {
+          attempt: attemptIndex + 1,
+          action: input.action,
+          finishReason: choice?.finish_reason || 'unknown',
+          hasReasoning: Boolean(choice?.message?.reasoning || choice?.message?.reasoning_content),
+        });
         lastError = choice?.finish_reason === 'length'
           ? 'AI ran out of output tokens before returning JSON. Try again.'
           : 'AI returned an empty response. Try again.';
@@ -192,6 +204,12 @@ Return JSON only: {"answer":"..."}.`;
         parsed = extracted as Record<string, unknown>;
         break;
       }
+      console.error('revision-ai invalid json', {
+        attempt: attemptIndex + 1,
+        action: input.action,
+        finishReason: choice?.finish_reason || 'unknown',
+        length: response.length,
+      });
       lastError = 'AI returned invalid JSON. Try again.';
     }
 
