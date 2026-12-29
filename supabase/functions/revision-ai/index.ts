@@ -14,6 +14,43 @@ const validPage = (page: Record<string, unknown> | null) =>
   page && text(page.title, 160) && text(page.content, 100000) && typeof page.topic === 'string'
   && page.topic.length <= 120 && typeof page.chinese_explanation === 'string' && page.chinese_explanation.length <= 100000;
 
+function extractJson(raw: string): unknown {
+  const trimmed = raw.trim();
+  const candidates: string[] = [trimmed];
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function formatProviderError(status: number, reason: string): string {
+  let hint = 'Check the model, account access, credits and OpenRouter settings.';
+  if (/terms of service|terms of use/i.test(reason)) {
+    hint = 'The provider declined this request under its terms. Review account and regional eligibility with OpenRouter.';
+  } else if (/region|country|territor|jurisdiction/i.test(reason)) {
+    hint = 'The provider reports a regional availability restriction. Check your eligibility with OpenRouter.';
+  } else if (/credit|balance|payment|afford|max_tokens/i.test(reason)) {
+    hint = 'Check your OpenRouter credits and billing.';
+  } else if (/privacy|data policy/i.test(reason)) {
+    hint = 'Check your OpenRouter privacy and data policy settings.';
+  }
+  const cleanReason = reason.replace(/\s+/g, ' ').trim().slice(0, 180);
+  return cleanReason
+    ? `AI provider request failed (${status}): ${cleanReason}. ${hint}`
+    : `AI provider request failed (${status}). ${hint}`;
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -101,39 +138,65 @@ Return JSON only: {"answer":"..."}.`;
     } else return json({ error: 'Unknown action.' }, 400);
 
     const model = Deno.env.get('REVISION_OPENROUTER_MODEL') || 'moonshotai/kimi-k3.1-pro';
-    const content = image ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: image } }] : prompt;
-    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content }], max_tokens: input.action === 'analyze_batch' ? 10000 : 1800, temperature: 0.2 }),
-      signal: AbortSignal.timeout(90_000),
-    });
-    if (!upstream.ok) {
-      let reason = '';
-      try {
-        const detail = await upstream.json();
-        if (typeof detail?.error?.message === 'string') reason = detail.error.message;
-      } catch {
-        // Some providers return a non-JSON error body.
+    const baseMaxTokens = input.action === 'analyze_batch' ? 10000 : input.action === 'analyze' ? 4096 : 2400;
+    const attempts = [
+      { maxTokens: baseMaxTokens, effort: 'low', suffix: '' },
+      { maxTokens: Math.max(baseMaxTokens, 6000), effort: 'minimal', suffix: '\nOutput compact valid JSON immediately with no extra prose.' }
+    ];
+
+    let parsed: Record<string, unknown> | null = null;
+    let lastError = 'AI returned an empty response. Try again.';
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+      const attempt = attempts[attemptIndex];
+      const promptText = prompt + attempt.suffix;
+      const content = image ? [{ type: 'text', text: promptText }, { type: 'image_url', image_url: { url: image } }] : promptText;
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://tszshingleung.github.io/study-flow/',
+          'X-Title': 'Study Flow',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content }],
+          max_tokens: attempt.maxTokens,
+          temperature: 0.2,
+          reasoning: { effort: attempt.effort },
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (!upstream.ok) {
+        let reason = '';
+        try {
+          const detail = await upstream.json();
+          if (typeof detail?.error?.message === 'string') reason = detail.error.message;
+        } catch {
+          // Some providers return a non-JSON error body.
+        }
+        return json({ error: formatProviderError(upstream.status, reason) }, 502);
       }
-      let hint = 'Check the model, account access, credits and OpenRouter settings.';
-      if (/terms of service|terms of use/i.test(reason)) {
-        hint = 'The provider declined this request under its terms. Review account and regional eligibility with OpenRouter.';
-      } else if (/region|country|territor|jurisdiction/i.test(reason)) {
-        hint = 'The provider reports a regional availability restriction. Check your eligibility with OpenRouter.';
-      } else if (/credit|balance|payment/i.test(reason)) {
-        hint = 'Check your OpenRouter credits and billing.';
-      } else if (/privacy|data policy/i.test(reason)) {
-        hint = 'Check your OpenRouter privacy and data policy settings.';
+      const result = await upstream.json();
+      const choice = result.choices?.[0];
+      const response = choice?.message?.content;
+      if (typeof response !== 'string' || !response.trim()) {
+        lastError = choice?.finish_reason === 'length'
+          ? 'AI ran out of output tokens before returning JSON. Try again.'
+          : 'AI returned an empty response. Try again.';
+        continue;
       }
-      return json({ error: `AI provider request failed (${upstream.status}). ${hint}` }, 502);
+      const extracted = extractJson(response);
+      if (extracted && typeof extracted === 'object' && !Array.isArray(extracted)) {
+        parsed = extracted as Record<string, unknown>;
+        break;
+      }
+      lastError = 'AI returned invalid JSON. Try again.';
     }
-    const result = await upstream.json();
-    const response = result.choices?.[0]?.message?.content;
-    if (typeof response !== 'string') return json({ error: 'AI returned an empty response. Try again.' }, 502);
-    let parsed;
-    try { parsed = JSON.parse(response.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
-    catch { return json({ error: 'AI returned invalid JSON. Try again.' }, 502); }
+
+    if (!parsed) return json({ error: lastError }, 502);
+
     if (input.action === 'analyze') {
       if (!validPage(parsed))
         return json({ error: 'AI returned an incomplete page. Try again.' }, 502);

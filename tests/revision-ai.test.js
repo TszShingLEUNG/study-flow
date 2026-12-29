@@ -8,15 +8,18 @@ const source = await readFile(new URL('../supabase/functions/revision-ai/index.t
 const javascript = stripTypeScriptTypes(source.replace(/^import .*;\s*/, ''));
 const validPage = (number) => ({ number, title: 'Title', topic: '', content: 'Synthetic note', chinese_explanation: '' });
 
-function setup(response) {
+function setup(responses) {
   let handler;
   const requests = [];
+  const queue = Array.isArray(responses) ? [...responses] : [responses];
   runInNewContext(javascript, {
     Deno: { env: { get: () => 'configured' }, serve: (fn) => { handler = fn; } },
     createClient: () => ({ auth: { getUser: async () => ({ data: { user: { email: '26206609@life.hkbu.edu.hk', email_confirmed_at: 'yes' } } }) } }),
     fetch: async (_url, options) => {
       requests.push(JSON.parse(options.body));
-      return Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] });
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (typeof next === 'function') return next();
+      return Response.json({ choices: [{ message: { content: typeof next === 'string' ? next : JSON.stringify(next) } }] });
     },
     Response, AbortSignal, console
   });
@@ -35,6 +38,7 @@ test('Edge Function accepts and preserves ten synthetic text pages', async () =>
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).pages.map((page) => page.number), pages.map((page) => page.number));
   assert.equal(service.requests[0].max_tokens, 10000);
+  assert.deepEqual(service.requests[0].reasoning, { effort: 'low' });
 });
 
 test('Edge Function rejects invalid batch requests before calling the provider', async () => {
@@ -54,4 +58,20 @@ test('Edge Function rejects missing, reordered or incomplete AI pages', async ()
     const response = await setup(result).send({ action: 'analyze_batch', pages });
     assert.equal(response.status, 502);
   }
+});
+
+test('Edge Function raises image token limit and retries once when first response is empty', async () => {
+  const note = { title: 'Slide 3', topic: 'Memory', content: 'Cache hierarchy notes', chinese_explanation: '快取階層' };
+  const service = setup([
+    () => Response.json({ choices: [{ finish_reason: 'length', message: { content: null } }] }),
+    () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: `Here is the note:\n\`\`\`json\n${JSON.stringify(note)}\n\`\`\`` } }] })
+  ]);
+  const response = await service.send({ action: 'analyze', image: 'data:image/jpeg;base64,AAAA' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), note);
+  assert.equal(service.requests.length, 2);
+  assert.equal(service.requests[0].max_tokens, 4096);
+  assert.deepEqual(service.requests[0].reasoning, { effort: 'low' });
+  assert.equal(service.requests[1].max_tokens, 6000);
+  assert.deepEqual(service.requests[1].reasoning, { effort: 'minimal' });
 });
