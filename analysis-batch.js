@@ -2,36 +2,102 @@ export const MAX_TEXT_PAGES = 10;
 export const MAX_PAGE_TEXT = 40000;
 export const MAX_BATCH_TEXT = 120000;
 
-export function needsImage(text, hasImages) {
-  const compact = text.trim();
+export function needsImage(text, hasImages, mode = 'smart') {
+  const compact = String(text || '').trim();
+  if (mode === 'vision') return true;
+  if (mode === 'text') return compact.length < 10;
   return hasImages || compact.length < 40 || compact.length > MAX_PAGE_TEXT
     || /[=<>×÷∑∏∫√∂∇∞≈≠≤≥±∈∉⊂⊆∪∩λμσθπ]/u.test(compact)
     || /[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(compact);
 }
 
-export async function processDocumentPages({ count, done, inspect, image, analyzeText, analyzeImage, save, onProgress }) {
+/**
+ * Identifies repeated template/logo image XObject names appearing on >= 40% of slides
+ * (when document has >= 3 pages) so smart analysis ignores university logos/watermarks.
+ */
+export function detectRepeatedImageNames(pageImageNameLists) {
+  const totalPages = pageImageNameLists.length;
+  if (totalPages < 3) return new Set();
+  const counts = new Map();
+  for (const names of pageImageNameLists) {
+    const uniqueOnPage = new Set(names);
+    for (const name of uniqueOnPage) {
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+  }
+  const threshold = Math.max(3, Math.ceil(totalPages * 0.4));
+  const repeated = new Set();
+  for (const [name, count] of counts.entries()) {
+    if (count >= threshold) repeated.add(name);
+  }
+  return repeated;
+}
+
+export async function processDocumentPages({
+  count,
+  done,
+  inspect,
+  image,
+  analyzeText,
+  analyzeImage,
+  save,
+  onProgress,
+  concurrency = 1,
+  continueOnError = false,
+  signal = null
+}) {
   let pending = [];
   let pendingLength = 0;
   const imagePages = [];
+  const failedPages = [];
+  let completed = done.size;
+
+  function report(message) {
+    onProgress(message, {
+      completed,
+      total: count,
+      failed: failedPages.length,
+      imageQueued: imagePages.length
+    });
+  }
+
+  function checkAbort() {
+    if (signal?.aborted) throw new Error('Analysis cancelled by user.');
+  }
+
   async function flush() {
     if (!pending.length) return;
+    checkAbort();
     const pages = pending;
-    onProgress(`Analyzing text pages ${pages.map((page) => page.number).join(', ')} of ${count}…`);
+    pending = [];
+    pendingLength = 0;
+    report(`Analyzing text pages ${pages.map((page) => page.number).join(', ')} of ${count}…`);
     let results;
-    try { results = await analyzeText(pages); } catch (error) {
-      throw new Error(`Text pages ${pages.map((page) => page.number).join(', ')}: ${error.message}`);
+    try {
+      results = await analyzeText(pages);
+    } catch (error) {
+      const msg = `Text pages ${pages.map((page) => page.number).join(', ')}: ${error.message}`;
+      if (!continueOnError) throw new Error(msg);
+      for (const p of pages) failedPages.push({ number: p.number, error: error.message });
+      report(`Skipped failed text batch (${pages.map((p) => p.number).join(', ')}). Continuing…`);
+      return;
     }
     if (!Array.isArray(results) || results.length !== pages.length
       || results.some((result, index) => result?.number !== pages[index].number)) {
-      throw new Error('AI did not return every requested page in order.');
+      const err = 'AI did not return every requested page in order.';
+      if (!continueOnError) throw new Error(err);
+      for (const p of pages) failedPages.push({ number: p.number, error: err });
+      return;
     }
     await save(results);
-    pending = [];
-    pendingLength = 0;
+    completed += results.length;
+    report(`Saved ${completed}/${count} pages…`);
   }
+
   for (let number = 1; number <= count; number++) {
+    checkAbort();
     if (done.has(number)) continue;
-    onProgress(`Inspecting page ${number} of ${count}…`);
+    report(`Inspecting page ${number} of ${count}…`);
     const page = await inspect(number);
     if (page.useImage) {
       imagePages.push(number);
@@ -42,12 +108,37 @@ export async function processDocumentPages({ count, done, inspect, image, analyz
     pendingLength += page.text.length;
   }
   await flush();
-  for (const number of imagePages) {
-    onProgress(`Analyzing image page ${number} of ${count}…`);
-    let result;
-    try { result = await analyzeImage(await image(number)); } catch (error) {
-      throw new Error(`Image page ${number}: ${error.message}`);
+
+  const workers = Math.max(1, Math.min(concurrency, imagePages.length || 1));
+  let cursor = 0;
+  let fatalError = null;
+
+  async function runImageWorker() {
+    while (cursor < imagePages.length && !fatalError) {
+      if (signal?.aborted) {
+        fatalError = new Error('Analysis cancelled by user.');
+        return;
+      }
+      const number = imagePages[cursor++];
+      report(`Analyzing image page ${number} of ${count} (${completed}/${count} done)…`);
+      try {
+        const imgData = await image(number);
+        const result = await analyzeImage(imgData);
+        await save([{ ...result, number, has_figure: result.has_figure ?? true }]);
+        completed++;
+        report(`Saved image page ${number} (${completed}/${count} done)…`);
+      } catch (error) {
+        if (!continueOnError) {
+          fatalError = new Error(`Image page ${number}: ${error.message}`);
+          return;
+        }
+        failedPages.push({ number, error: error.message });
+        report(`Image page ${number} failed (${error.message}). Continuing…`);
+      }
     }
-    await save([{ ...result, number }]);
   }
+
+  await Promise.all(Array.from({ length: workers }, () => runImageWorker()));
+  if (fatalError) throw fatalError;
+  return { completed, failedPages };
 }

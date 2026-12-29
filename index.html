@@ -9,8 +9,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
   <link rel="stylesheet" href="/shared/suite-tokens.css">
-  <link rel="stylesheet" href="./styles.css?v=20261229-1">
+  <link rel="stylesheet" href="./styles.css?v=20261229-2">
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
   <script src="./config.js" defer></script>
   <script src="/shared/app-switcher.js" defer></script>
@@ -32,6 +34,14 @@
 
   <main class="shell">
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <section id="analysis-progress-card" class="card analysis-progress" hidden aria-live="polite">
+      <div class="analysis-progress-top">
+        <strong id="analysis-progress-title">正在分析教材…</strong>
+        <button id="cancel-analysis-button" class="button subtle" type="button" data-i18n="stopAnalysis">停止分析</button>
+      </div>
+      <div class="progress-track"><div id="analysis-progress-bar" style="width: 0%;"></div></div>
+      <p id="analysis-progress-meta" class="analysis-progress-meta"></p>
+    </section>
 
     <section id="auth-view" class="auth-layout">
       <div class="intro">
@@ -245,24 +255,71 @@
   </dialog>
 
   <dialog id="upload-dialog">
-    <form id="upload-form" class="dialog-body">
+    <div class="dialog-body">
       <div class="dialog-heading">
         <div>
           <span class="eyebrow" data-i18n="docEyebrow">DOCUMENT ANALYSIS</span>
-          <h2 data-i18n="uploadTitle">上傳教材</h2>
+          <h2 data-i18n="uploadTitle">匯入與分析教材</h2>
         </div>
         <button type="button" class="icon-button" data-close="upload-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
       </div>
-      <p data-i18n="uploadHelp"></p>
-      <label for="upload-material" data-i18n="materialSelectLabel">對應教材</label>
-      <select id="upload-material"><option value="" data-i18n="newMaterialOpt">新增教材</option></select>
-      <label for="upload-name" data-i18n="singleNameLabel">單一新教材名稱</label>
-      <input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
-      <p data-i18n="multiFileHelp"></p>
-      <label for="upload-file" data-i18n="fileInputLabel">PDF 或圖片</label>
-      <input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple required>
-      <button class="button primary wide" type="submit" data-i18n="uploadSubmitBtn">上傳並開始分析</button>
-    </form>
+
+      <div class="upload-tabs" role="tablist">
+        <button id="upload-tab-free" type="button" class="upload-tab is-active" role="tab" aria-selected="true" data-i18n="tabFreeImport">免費匯入（Gemini / Antigravity）</button>
+        <button id="upload-tab-cloud" type="button" class="upload-tab" role="tab" aria-selected="false" data-i18n="tabCloudAnalyze">雲端 AI 自動分析</button>
+      </div>
+
+      <!-- Tab 1: Zero-cost Gemini Pro / Antigravity JSON Import + Optional Original PDF Binding -->
+      <form id="free-import-form">
+        <div class="step-panel">
+          <strong data-i18n="freeStep1Title">步驟 1 · 複製專屬講義 Prompt（含 LaTeX 公式＋圖表拆解）</strong>
+          <p data-i18n="freeStep1Desc">連同你的講義 PDF 或圖片貼給 Gemini Pro／Antigravity，再把產出的 JSON 貼到下方（$0 API 費）。</p>
+          <button id="copy-study-prompt-btn" class="button primary" type="button" data-i18n="copyStudyPrompt">複製講義整理 Prompt</button>
+          <details class="prompt-details">
+            <summary data-i18n="previewPrompt">預覽 Prompt</summary>
+            <textarea id="study-prompt-preview" rows="6" readonly></textarea>
+          </details>
+        </div>
+
+        <label for="free-material-select" data-i18n="materialSelectLabel">對應教材</label>
+        <select id="free-material-select"><option value="" data-i18n="newMaterialOpt">新增教材</option></select>
+
+        <label for="free-material-name" data-i18n="freeMaterialNameLabel">教材／講義名稱</label>
+        <input id="free-material-name" maxlength="160" placeholder="e.g. Lecture 3 - Pipelining" required>
+
+        <label for="free-source-file"><span data-i18n="freeSourceFileLabel">附加原 PDF 或圖片</span> <span class="muted" data-i18n="freeSourceFileHint">（選填：免 AI 費，供知識卡一鍵顯示原講義第 X 頁圖表）</span></label>
+        <input id="free-source-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp">
+
+        <label for="free-json-input" data-i18n="freeJsonLabel">步驟 2 · 貼上 Gemini Pro / Antigravity 輸出的 JSON</label>
+        <textarea id="free-json-input" rows="6" required placeholder='{"pages":[{"source_page":2,"title":"...","topic":"...","content":"- Key point with $E=mc^2$","chinese_explanation":"...","has_figure":false}]}'></textarea>
+
+        <label class="inline-check">
+          <input id="free-activate-now" type="checkbox" checked>
+          <span data-i18n="freeActivateNow">匯入後立即啟用（免額外審核步驟，之後仍可隨時編輯）</span>
+        </label>
+
+        <button class="button primary wide" type="submit" data-i18n="freeImportSubmit">免費匯入知識頁</button>
+      </form>
+
+      <!-- Tab 2: Cloud OpenRouter Automatic Analysis -->
+      <form id="upload-form" hidden>
+        <p data-i18n="uploadHelp"></p>
+        <label for="upload-mode" data-i18n="analysisModeLabel">分析模式</label>
+        <select id="upload-mode">
+          <option value="smart" data-i18n="modeSmart">智慧混合（自動略過重複頁首 Logo，推薦）</option>
+          <option value="text" data-i18n="modeText">純文字快速省錢（最少圖片 API 請求）</option>
+          <option value="vision" data-i18n="modeVision">全部視覺掃描（適合掃描 PDF／手寫筆記）</option>
+        </select>
+        <label for="upload-material" data-i18n="materialSelectLabel">對應教材</label>
+        <select id="upload-material"><option value="" data-i18n="newMaterialOpt">新增教材</option></select>
+        <label for="upload-name" data-i18n="singleNameLabel">單一新教材名稱</label>
+        <input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
+        <p data-i18n="multiFileHelp"></p>
+        <label for="upload-file" data-i18n="fileInputLabel">PDF 或圖片</label>
+        <input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple required>
+        <button class="button primary wide" type="submit" data-i18n="uploadSubmitBtn">上傳並開始分析</button>
+      </form>
+    </div>
   </dialog>
 
   <dialog id="practice-dialog">
@@ -348,11 +405,33 @@
       <label for="page-number"><span data-i18n="pageNumberLabel">頁碼／投影片編號</span> <span class="muted" data-i18n="optional">（選填）</span></label>
       <input id="page-number" type="number" min="1" max="100000">
       <label for="page-content" data-i18n="englishNotesLabel">英文筆記內容</label>
-      <textarea id="page-content" rows="6" required></textarea>
+      <textarea id="page-content" rows="6" required placeholder="支援 LaTeX 數學公式：行內 $E=mc^2$ 或獨立 $$...$$"></textarea>
       <label for="page-chinese"><span data-i18n="chineseExpLabel">中文重點解釋</span> <span class="muted" data-i18n="optional">（選填）</span></label>
-      <textarea id="page-chinese" rows="4" placeholder="重要詞彙或概念的中文解釋"></textarea>
+      <textarea id="page-chinese" rows="4" placeholder="重要詞彙或概念的中文解釋（亦支援 $...$ 公式）"></textarea>
+      <label><span data-i18n="pageImageLabel">附加圖片／板書截圖</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <div id="page-image-drop" class="image-dropzone">
+        <div data-i18n="pageImageHint">在此視窗按 Ctrl+V 直接貼上截圖，或選擇照片（自動壓縮存於私人雲端）</div>
+        <input id="page-image-file" type="file" accept="image/jpeg,image/png,image/webp">
+        <div id="page-image-preview-box" class="image-preview-box" hidden>
+          <img id="page-image-preview" alt="Attached note image">
+          <button id="page-image-remove" class="button danger" type="button" data-i18n="removePhotoBtn">移除圖片</button>
+        </div>
+      </div>
       <button class="button primary wide" type="submit" data-i18n="savePageBtn">儲存筆記頁</button>
     </form>
+  </dialog>
+
+  <dialog id="image-viewer-dialog" class="lightbox-dialog">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="lightboxEyebrow">SLIDE / PHOTO</span>
+          <h2 id="lightbox-title">原圖預覽</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="image-viewer-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <img id="lightbox-img" class="lightbox-img" alt="Zoomed slide or note photo">
+    </div>
   </dialog>
 
   <noscript>JavaScript is required to use Study Flow.</noscript>

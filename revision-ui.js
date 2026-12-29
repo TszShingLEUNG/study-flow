@@ -1,8 +1,10 @@
 import { callAI } from './ai.js';
 import { prepareBatch, processBatch } from './batch-upload.js';
-import { analyzeVersion, openDocument } from './documents.js';
+import { analyzeVersion, openDocument, renderSourceSlide } from './documents.js';
 import { deleteRevisionData } from './delete-data.js';
 import { hongKongToday, nextReview } from './study.js';
+import { buildStudyImportPrompt, parseImportedNotes, renderRichText } from './rich-notes.js';
+import { t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const typeNames = {
@@ -19,7 +21,10 @@ export function setupStudyFeatures(ctx) {
   let flashcard = null;
   let batchRunning = false;
   let deleting = false;
+  let activeAbortController = null;
   const busyVersions = new Set();
+  const downloadedVersionBlobs = new Map();
+
   const button = (text, handler, primary = false) => {
     const node = ctx.element('button', text, `button ${primary ? 'primary' : 'subtle'}`);
     node.type = 'button';
@@ -28,23 +33,88 @@ export function setupStudyFeatures(ctx) {
   };
   const activePages = () => ctx.pages.filter((p) => p.course_id === ctx.selectedCourse && p.active);
 
+  function setUploadTab(tab) {
+    const isFree = tab === 'free';
+    $('upload-tab-free').classList.toggle('is-active', isFree);
+    $('upload-tab-free').setAttribute('aria-selected', String(isFree));
+    $('upload-tab-cloud').classList.toggle('is-active', !isFree);
+    $('upload-tab-cloud').setAttribute('aria-selected', String(!isFree));
+    $('free-import-form').hidden = !isFree;
+    $('upload-form').hidden = isFree;
+    if (isFree) refreshStudyPromptPreview();
+  }
+
+  function refreshStudyPromptPreview() {
+    const course = ctx.courses.find((item) => item.id === ctx.selectedCourse);
+    const materialName = $('free-material-name')?.value.trim() || '';
+    const prompt = buildStudyImportPrompt({ courseName: course?.name || '', materialName });
+    if ($('study-prompt-preview')) $('study-prompt-preview').value = prompt;
+    return prompt;
+  }
+
+  function updateProgressCard(active, text = '', meta = null) {
+    const card = $('analysis-progress-card');
+    if (!card) return;
+    card.hidden = !active;
+    if (!active) return;
+    $('analysis-progress-title').textContent = text || 'Analyzing…';
+    if (meta && meta.total > 0) {
+      const pct = Math.min(100, Math.round((meta.completed / meta.total) * 100));
+      $('analysis-progress-bar').style.width = `${pct}%`;
+      $('analysis-progress-meta').textContent =
+        `${meta.completed} / ${meta.total} pages (${pct}%)${meta.failed ? ` · ${meta.failed} failed (skipped)` : ''}`;
+    } else {
+      $('analysis-progress-meta').textContent = '';
+    }
+  }
+
   async function download(version) {
+    if (downloadedVersionBlobs.has(version.id)) return downloadedVersionBlobs.get(version.id);
     const { data, error } = await ctx.client.storage.from('revision-materials').download(version.file_path);
     if (error) throw error;
+    if (downloadedVersionBlobs.size > 6) {
+      const oldest = downloadedVersionBlobs.keys().next().value;
+      downloadedVersionBlobs.delete(oldest);
+    }
+    downloadedVersionBlobs.set(version.id, data);
     return data;
   }
 
-  async function analyze(version, material, file, { onProgress = (progress) => ctx.message(progress), batch = false, user = ctx.user } = {}) {
+  async function loadSlideImage(versionId, pageNumber) {
+    const version = ctx.versions.find((v) => v.id === versionId);
+    if (!version) throw new Error('Original source file not found.');
+    const blob = await download(version);
+    return await renderSourceSlide(version.id, version.file_type, blob, pageNumber);
+  }
+
+  async function analyze(version, material, file, {
+    onProgress = (progress, meta) => { ctx.message(progress); updateProgressCard(true, progress, meta); },
+    batch = false,
+    user = ctx.user,
+    mode = 'smart'
+  } = {}) {
     if (deleting) throw new Error('Wait for deletion to finish before analyzing.');
     if (busyVersions.has(version.id)) throw new Error('This version is already being analyzed.');
     busyVersions.add(version.id);
+    const controller = new AbortController();
+    activeAbortController = controller;
+    updateProgressCard(true, `Analyzing ${material.name}…`, { completed: 0, total: version.page_count, failed: 0 });
     try {
-      await analyzeVersion({ client: ctx.client, user, version, material, file, onProgress });
+      const outcome = await analyzeVersion({
+        client: ctx.client, user, version, material, file, onProgress,
+        mode, concurrency: 2, continueOnError: true, signal: controller.signal
+      });
       if (!batch) {
         selectedVersion = version.id;
         await ctx.refresh();
-        ctx.message('Analysis complete. Review and edit the draft before activating it.');
+        if (outcome?.failedPages?.length) {
+          const list = outcome.failedPages.map((f) => `p.${f.number} (${f.error})`).join('; ');
+          ctx.message(`Analysis finished with ${outcome.failedPages.length} skipped page(s): ${list}. You can click Resume analysis to retry failed pages, or activate the draft now.`, true);
+        } else {
+          ctx.message('Analysis complete. Review and edit the draft before activating it.');
+        }
       }
+      return outcome;
     } catch (error) {
       if (batch) throw new Error(`${error.message} Previously analyzed pages were saved; use Resume to continue.`);
       try { await ctx.refresh(); } catch (refreshError) {
@@ -53,6 +123,8 @@ export function setupStudyFeatures(ctx) {
       throw new Error(`${error.message} Previously analyzed pages were saved; use Resume to continue.`);
     } finally {
       busyVersions.delete(version.id);
+      if (activeAbortController === controller) activeAbortController = null;
+      if (!batch) updateProgressCard(false);
     }
   }
 
@@ -116,6 +188,13 @@ export function setupStudyFeatures(ctx) {
     if (error) throw error;
   }
 
+  async function removePageImages(paths) {
+    const clean = [...new Set((paths || []).filter((p) => typeof p === 'string' && p.startsWith(`${ctx.user.id}/page-images/`)))];
+    for (let i = 0; i < clean.length; i += 100) {
+      try { await ctx.client.storage.from('revision-materials').remove(clean.slice(i, i + 100)); } catch (_) {}
+    }
+  }
+
   async function deleteItem(kind, item) {
     if (deleting || batchRunning || busyVersions.size) {
       throw new Error('Wait for the current upload, analysis or deletion to finish.');
@@ -130,6 +209,14 @@ export function setupStudyFeatures(ctx) {
     $('app-view').inert = true;
     try {
       ctx.message(`Deleting ${kind} and original files…`);
+      // Collect any attached per-page images before deleting DB rows
+      const versionIds = new Set(ctx.versions
+        .filter((v) => (kind === 'course' ? v.course_id === item.id : v.material_id === item.id))
+        .map((v) => v.id));
+      const attachedImagePaths = ctx.pages
+        .filter((p) => (kind === 'course' ? p.course_id === item.id : versionIds.has(p.version_id)))
+        .map((p) => p.image_path)
+        .filter(Boolean);
       try {
         await deleteRevisionData(ctx.client, user.id, kind, item.id);
       } catch (error) {
@@ -138,6 +225,8 @@ export function setupStudyFeatures(ctx) {
         }
         throw error;
       }
+      await removePageImages(attachedImagePaths);
+      for (const vid of versionIds) downloadedVersionBlobs.delete(vid);
       selectedVersion = null;
       try { await ctx.refresh(); } catch (error) {
         throw new Error(`${kind === 'course' ? 'Course' : 'Material'} deleted, but the workspace could not refresh: ${error.message}`);
@@ -153,7 +242,7 @@ export function setupStudyFeatures(ctx) {
     const list = $('material-list');
     list.replaceChildren();
     const materials = ctx.materials.filter((material) => material.course_id === ctx.selectedCourse);
-    if (!materials.length) list.append(ctx.element('div', 'No materials yet. Upload a PDF or image to get started.', 'empty card'));
+    if (!materials.length) list.append(ctx.element('div', 'No materials yet. Upload a PDF or import JSON from Gemini Pro / Antigravity.', 'empty card'));
     for (const material of materials) {
       const card = ctx.element('article', undefined, 'material-row card');
       const heading = ctx.element('div', undefined, 'material-heading');
@@ -182,7 +271,7 @@ export function setupStudyFeatures(ctx) {
           toolbar.append(button('Review draft', async () => { selectedVersion = version.id; render(); }));
           if (total < version.page_count) toolbar.append(button('Resume analysis', async () => {
             const file = await download(version);
-            await analyze(version, material, file);
+            await analyze(version, material, file, { mode: $('upload-mode')?.value || 'smart' });
           }));
         } else if (version.status === 'archived') {
           toolbar.append(button('View old version', async () => { selectedVersion = version.id; render(); }));
@@ -192,37 +281,86 @@ export function setupStudyFeatures(ctx) {
       }
       list.append(card);
     }
+
     const version = ctx.versions.find((item) => item.id === selectedVersion && item.course_id === ctx.selectedCourse && item.status !== 'active');
     $('draft-review').hidden = !version;
     if (version) {
       const material = materials.find((item) => item.id === version.material_id);
-      const draftPages = ctx.pages.filter((page) => page.version_id === version.id).sort((a, b) => a.source_page - b.source_page);
+      const draftPages = ctx.pages.filter((page) => page.version_id === version.id).sort((a, b) => (a.source_page || 0) - (b.source_page || 0));
       $('draft-title').textContent = `${material?.name || 'Material'} · ${version.status} · ${draftPages.length}/${version.page_count} pages`;
       $('draft-instructions').textContent = version.status === 'draft'
-        ? 'Check and edit every page before activating this version. Old versions and attempts are retained.'
+        ? 'Check, edit, or delete unnecessary cover/blank pages before activating this version. Old versions and attempts are retained.'
         : 'This is a read-only archived version. Its practice history is shown below each page.';
       $('activate-version').hidden = version.status !== 'draft';
-      $('activate-version').disabled = draftPages.length !== version.page_count;
+      $('activate-version').disabled = draftPages.length < 1;
       const container = $('draft-pages');
       container.replaceChildren();
       if (!draftPages.length) container.append(ctx.element('div', 'No pages analyzed yet. Resume analysis above.', 'empty card'));
       for (const page of draftPages) {
         const card = ctx.element('article', undefined, 'knowledge-card card');
-        card.append(ctx.element('h3', `${page.source_page}. ${page.title}`),
-          ctx.element('p', page.topic || 'No topic'), ctx.element('p', page.content, 'page-content'));
-        if (page.chinese_explanation) card.append(ctx.element('div', `中文解釋\n${page.chinese_explanation}`, 'chinese-note page-content'));
+        const h3 = ctx.element('h3', `${page.source_page ? `${page.source_page}. ` : ''}${page.title}`);
+        card.append(h3, ctx.element('p', page.topic || 'No topic'));
+        const contentNode = ctx.element('div', undefined, 'page-content');
+        renderRichText(contentNode, page.content);
+        card.append(contentNode);
+        if (page.chinese_explanation) {
+          const chinese = ctx.element('div', undefined, 'chinese-note');
+          chinese.append(ctx.element('strong', t('chineseHeading')));
+          const cnBody = ctx.element('div', undefined, 'page-content');
+          renderRichText(cnBody, page.chinese_explanation);
+          chinese.append(cnBody);
+          card.append(chinese);
+        }
+        const mediaStrip = ctx.element('div', undefined, 'media-strip');
+        card.append(mediaStrip);
+
         if (version.status === 'draft') {
-          card.append(button('Edit draft', async () => ctx.openPage(page)));
+          const controls = ctx.element('div', undefined, 'toolbar');
+          controls.style.marginTop = '12px';
+          if (page.source_page) {
+            const slideBtn = button(t('viewSlideBtn', { n: page.source_page }), async () => {
+              const existingImg = mediaStrip.querySelector('.slide-preview-img');
+              if (existingImg) {
+                existingImg.remove();
+                slideBtn.textContent = t('viewSlideBtn', { n: page.source_page });
+                return;
+              }
+              slideBtn.textContent = t('loadingSlide');
+              const dataUrl = await loadSlideImage(version.id, page.source_page);
+              const img = document.createElement('img');
+              img.src = dataUrl;
+              img.alt = `Slide ${page.source_page}`;
+              img.className = 'media-card-img slide-preview-img';
+              img.addEventListener('click', () => ctx.openLightbox?.(dataUrl, `${material?.name || 'Slide'} · p.${page.source_page}`));
+              mediaStrip.append(img);
+              slideBtn.textContent = t('hideSlideBtn');
+            });
+            controls.append(slideBtn);
+          }
+          controls.append(button('Edit draft', async () => ctx.openPage(page)));
+          const delBtn = button(t('deleteDraftPage'), async () => {
+            if (!confirm(`Delete draft page "${page.title}"?`)) return;
+            const { error } = await ctx.client.from('revision_pages').delete().eq('id', page.id);
+            if (error) throw error;
+            if (page.image_path) await removePageImages([page.image_path]);
+            await ctx.refresh();
+          });
+          delBtn.className = 'button danger';
+          controls.append(delBtn);
+          card.append(controls);
         } else {
           const history = ctx.attempts.filter((attempt) => attempt.page_id === page.id);
           card.append(ctx.element('p', `${history.length} saved practice attempts`));
           for (const attempt of history) {
-            card.append(ctx.element('p', `${Math.round(Number(attempt.score) * 100)}% · ${attempt.question.question}\nYour answer: ${attempt.answer}\n${attempt.feedback}`, 'page-content'));
+            const p = ctx.element('div', undefined, 'page-content');
+            renderRichText(p, `${Math.round(Number(attempt.score) * 100)}% · ${attempt.question.question}\nYour answer: ${attempt.answer}\n${attempt.feedback}`);
+            card.append(p);
           }
         }
         container.append(card);
       }
     }
+
     const attemptList = $('attempt-list');
     attemptList.replaceChildren();
     const pageIds = new Set(activePages().map((page) => page.id));
@@ -230,8 +368,9 @@ export function setupStudyFeatures(ctx) {
     if (!recent.length) attemptList.append(ctx.element('div', 'Your practice attempts will appear here.', 'empty card'));
     for (const attempt of recent) {
       const card = ctx.element('article', undefined, 'material-row card');
-      card.append(ctx.element('strong', `${Math.round(Number(attempt.score) * 100)}% · ${typeNames[attempt.question_type]}`),
-        ctx.element('p', attempt.question.question));
+      const qNode = ctx.element('div', undefined, 'page-content');
+      renderRichText(qNode, attempt.question.question);
+      card.append(ctx.element('strong', `${Math.round(Number(attempt.score) * 100)}% · ${typeNames[attempt.question_type]}`), qNode);
       const sourcePage = activePages().find((item) => item.id === attempt.page_id);
       const current = !sourcePage?.practice_reset_at || Date.parse(attempt.created_at) >= Date.parse(sourcePage.practice_reset_at);
       if (!current) card.append(ctx.element('p', 'From before the latest note edit; retained for history.'));
@@ -255,7 +394,7 @@ export function setupStudyFeatures(ctx) {
     for (const page of available) {
       const option = ctx.element('option', `${page.title} · ${page.source_name || 'Manual page'}`);
       option.value = page.id;
-      select.append(option);
+      select.appendChild(option);
     }
     if (pageId) select.value = pageId;
     const course = ctx.courses.find((item) => item.id === ctx.selectedCourse);
@@ -274,7 +413,9 @@ export function setupStudyFeatures(ctx) {
     $('practice-page').value = pageId;
     $('practice-type').value = type;
     const area = $('question-area');
-    area.replaceChildren(ctx.element('h3', data.question));
+    const qHeading = ctx.element('h3');
+    renderRichText(qHeading, data.question);
+    area.replaceChildren(qHeading);
     if (data.options.length) {
       for (const option of data.options) {
         const label = ctx.element('label', undefined, 'question-choice');
@@ -283,7 +424,9 @@ export function setupStudyFeatures(ctx) {
         input.name = 'answer-choice';
         input.value = option;
         input.required = true;
-        label.append(input, document.createTextNode(option));
+        const optSpan = document.createElement('span');
+        renderRichText(optSpan, option);
+        label.append(input, optSpan);
         area.append(label);
       }
     } else {
@@ -306,23 +449,128 @@ export function setupStudyFeatures(ctx) {
       const review = ctx.reviews.find((item) => item.page_id === page.id);
       return page.completed && (!review || (page.practice_reset_at && Date.parse(review.updated_at) < Date.parse(page.practice_reset_at)) || review.due_date <= today);
     });
-    $('flashcard-prompt').textContent = flashcard ? `Recall: ${flashcard.title}` : 'No flashcards are due today.';
+    renderRichText($('flashcard-prompt'), flashcard ? `Recall: ${flashcard.title}` : 'No flashcards are due today.');
     $('reveal-flashcard').hidden = !flashcard;
     $('flashcard-answer').hidden = true;
     $('flashcard-ratings').hidden = true;
   }
 
+  $('upload-tab-free').addEventListener('click', () => setUploadTab('free'));
+  $('upload-tab-cloud').addEventListener('click', () => setUploadTab('cloud'));
+  $('free-material-name').addEventListener('input', refreshStudyPromptPreview);
+  $('free-material-select').addEventListener('change', () => {
+    const existing = ctx.materials.find((m) => m.id === $('free-material-select').value);
+    if (existing) $('free-material-name').value = existing.name;
+    refreshStudyPromptPreview();
+  });
+
+  $('copy-study-prompt-btn').addEventListener('click', async () => {
+    const prompt = refreshStudyPromptPreview();
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(prompt);
+        ctx.message(t('promptCopied'));
+        return;
+      }
+    } catch (_) {}
+    const details = $('study-prompt-preview').closest('details');
+    if (details) details.open = true;
+    $('study-prompt-preview').select();
+    ctx.message(t('promptSelectManual'));
+  });
+
+  $('cancel-analysis-button').addEventListener('click', () => {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      ctx.message('Stopping analysis after current step…');
+    }
+  });
+
   $('upload-button').addEventListener('click', () => {
     if (deleting) { ctx.message('Wait for deletion to finish.', true); return; }
     if (batchRunning) { ctx.message('A batch is already in progress.', true); return; }
     $('upload-form').reset();
-    const select = $('upload-material');
-    select.replaceChildren(new Option('New material', ''));
-    for (const material of ctx.materials.filter((item) => item.course_id === ctx.selectedCourse)) {
-      select.add(new Option(`New version of ${material.name}`, material.id));
+    $('free-import-form').reset();
+    $('free-activate-now').checked = true;
+    const courseMaterials = ctx.materials.filter((item) => item.course_id === ctx.selectedCourse);
+    for (const selectId of ['upload-material', 'free-material-select']) {
+      const select = $(selectId);
+      select.replaceChildren(new Option(t('newMaterialOpt'), ''));
+      for (const material of courseMaterials) {
+        select.add(new Option(material.name, material.id));
+      }
     }
+    setUploadTab('free');
     $('upload-dialog').showModal();
   });
+
+  /* Free Zero-Cost Gemini Pro / Antigravity JSON Import Handler */
+  $('free-import-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    ctx.action(event.submitter, async () => {
+      if (deleting || batchRunning) throw new Error('Wait for the current upload or deletion to finish.');
+      const user = ctx.user;
+      const courseId = ctx.selectedCourse;
+      if (!user || !courseId) throw new Error('Sign in and select a course first.');
+      const materialName = $('free-material-name').value.trim();
+      if (!materialName) throw new Error('Enter a material name.');
+      const importedPages = parseImportedNotes($('free-json-input').value);
+      const sourceFile = $('free-source-file').files?.[0] || null;
+      const activateNow = $('free-activate-now').checked;
+      const existingMaterialId = $('free-material-select').value;
+      const existingMaterial = existingMaterialId
+        ? ctx.materials.find((m) => m.id === existingMaterialId && m.course_id === courseId) : null;
+
+      let versionId = null;
+      let savedMaterialName = materialName;
+
+      if (sourceFile) {
+        if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(sourceFile.type)) {
+          throw new Error('Attach a PDF, PNG, JPEG or WebP file.');
+        }
+        if (sourceFile.size > 15 * 1024 * 1024) throw new Error('Source file must be 15 MiB or smaller.');
+        ctx.message(`Inspecting ${sourceFile.name}…`);
+        const doc = await openDocument(sourceFile, sourceFile.type, { mode: 'text' });
+        let pageCount;
+        try { pageCount = doc.count; } finally { await doc.close(); }
+        ctx.message(`Uploading original file (no AI cost)…`);
+        const uploaded = await uploadSource({ file: sourceFile, name: materialName, pageCount }, user, courseId, existingMaterial);
+        versionId = uploaded.version.id;
+        savedMaterialName = uploaded.material.name;
+      }
+
+      const rows = importedPages.map((p) => ({
+        owner_id: user.id,
+        course_id: courseId,
+        version_id: versionId,
+        active: versionId ? false : true,
+        completed: false,
+        source_name: savedMaterialName,
+        source_page: p.source_page,
+        title: p.title,
+        topic: p.topic,
+        content: p.content,
+        chinese_explanation: p.chinese_explanation,
+        has_figure: Boolean(p.has_figure)
+      }));
+
+      const { error: insertErr } = await ctx.client.from('revision_pages').insert(rows);
+      if (insertErr) throw insertErr;
+
+      if (versionId && activateNow) {
+        const { error: actErr } = await ctx.client.rpc('revision_activate_version', { target_version: versionId });
+        if (actErr) throw actErr;
+      } else if (versionId) {
+        selectedVersion = versionId;
+      }
+
+      $('upload-dialog').close();
+      await ctx.refresh();
+      ctx.message(t('freeImportDone', { count: rows.length }));
+    });
+  });
+
+  /* Cloud OpenRouter Analysis Handler */
   $('upload-form').addEventListener('submit', (event) => {
     event.preventDefault();
     ctx.action(event.submitter, async () => {
@@ -334,6 +582,7 @@ export function setupStudyFeatures(ctx) {
       const materialId = $('upload-material').value;
       const existingMaterial = materialId ? ctx.materials.find((item) => item.id === materialId && item.course_id === courseId) : null;
       if (materialId && !existingMaterial) throw new Error('The selected material is no longer available.');
+      const mode = $('upload-mode').value || 'smart';
       batchRunning = true;
       $('upload-button').disabled = true;
       try {
@@ -341,19 +590,19 @@ export function setupStudyFeatures(ctx) {
           existingMaterial, customName: $('upload-name').value,
           inspect: async (file) => {
             ctx.message(`Checking ${file.name}…`);
-            const document = await openDocument(file, file.type);
+            const document = await openDocument(file, file.type, { mode });
             try { return document.count; } finally { await document.close(); }
           }
         });
         const totalPages = items.reduce((sum, item) => sum + item.pageCount, 0);
-        if (!confirm(`Upload ${items.length} file(s) to ${course.name} and analyze ${totalPages} page(s)?\n\nText is sent to OpenRouter in batches of up to 10 pages. Pages with sparse text, images or detected math are sent as images. Requests may incur costs; check the draft against the original. Files are uploaded first, then analyzed one at a time. Keep this page open.`)) { ctx.message('Upload cancelled.'); return; }
+        if (!confirm(`Upload ${items.length} file(s) to ${course.name} and analyze ${totalPages} page(s) in "${mode}" mode?\n\nOpenRouter requests may incur costs. Keep this page open.`)) { ctx.message('Upload cancelled.'); return; }
         if (ctx.user?.id !== user.id) throw new Error('Your session changed. Sign in again before uploading.');
         $('upload-dialog').close();
         const result = await processBatch(items, {
           isActive: () => ctx.user?.id === user.id,
-          onProgress: (progress) => ctx.message(progress),
+          onProgress: (progress, meta) => { ctx.message(progress); updateProgressCard(true, progress, meta); },
           upload: (item) => uploadSource(item, user, courseId, existingMaterial),
-          analyze: ({ item, saved }, onProgress) => analyze(saved.version, saved.material, item.file, { onProgress, batch: true, user })
+          analyze: ({ item, saved }, onProgress) => analyze(saved.version, saved.material, item.file, { onProgress, batch: true, user, mode })
         });
         const lines = [`Uploaded ${result.uploaded}/${items.length} files; analyzed ${result.analyzed}/${result.uploaded}.`];
         if (result.failedUploads.length) {
@@ -371,15 +620,18 @@ export function setupStudyFeatures(ctx) {
         ctx.message(lines.join('\n'), hasError);
       } finally {
         batchRunning = false;
+        updateProgressCard(false);
         $('upload-button').disabled = false;
       }
     });
   });
+
   $('delete-course-button').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     const course = ctx.courses.find((item) => item.id === ctx.selectedCourse);
     if (!course) throw new Error('Select a course first.');
     await deleteItem('course', course);
   }));
+
   $('activate-version').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     if (!selectedVersion) throw new Error('Select a draft first.');
     if (!confirm('Activate this version? Existing active pages will be archived, and the new pages will start as not reviewed.')) return;
@@ -389,6 +641,7 @@ export function setupStudyFeatures(ctx) {
     await ctx.refresh();
     ctx.message('Version activated. Review each new page before practicing.');
   }));
+
   $('practice-button').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => openPractice()));
   $('generate-question').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     const pageId = $('practice-page').value;
@@ -396,6 +649,7 @@ export function setupStudyFeatures(ctx) {
     const result = await callAI(ctx.client, { action: 'question', page_id: pageId, question_type: type });
     showQuestion(result, pageId, type);
   }));
+
   $('answer-form').addEventListener('submit', (event) => {
     event.preventDefault();
     ctx.action(event.submitter, async () => {
@@ -422,7 +676,7 @@ export function setupStudyFeatures(ctx) {
         owner_id: ctx.user.id, page_id: questionPage, question_type: questionType, question, answer, score, feedback
       });
       if (result.error) throw result.error;
-      $('answer-feedback').textContent = `${Math.round(score * 100)}%\n${feedback}`;
+      renderRichText($('answer-feedback'), `${Math.round(score * 100)}%\n${feedback}`);
       $('answer-feedback').hidden = false;
       $('answer-form').hidden = true;
       question = null;
@@ -433,10 +687,12 @@ export function setupStudyFeatures(ctx) {
       await ctx.refresh();
     });
   });
+
   $('flashcard-button').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     showNextFlashcard();
     $('flashcard-dialog').showModal();
   }));
+
   $('ask-button').addEventListener('click', (event) => ctx.action(event.currentTarget, async () => {
     const available = activePages().filter((page) => page.completed);
     if (!available.length) throw new Error('Mark a knowledge page as reviewed before asking about it.');
@@ -447,34 +703,42 @@ export function setupStudyFeatures(ctx) {
     $('ask-answer').hidden = true;
     $('ask-dialog').showModal();
   }));
+
   $('ask-form').addEventListener('submit', (event) => {
     event.preventDefault();
     ctx.action(event.submitter, async () => {
       const questionText = $('ask-question').value.trim();
       if (!questionText) throw new Error('Enter a question.');
       const result = await callAI(ctx.client, { action: 'ask', page_id: $('ask-page').value, question: questionText });
-      $('ask-answer').textContent = result.answer;
+      renderRichText($('ask-answer'), result.answer);
       $('ask-answer').hidden = false;
     });
   });
+
   $('reveal-flashcard').addEventListener('click', () => {
     if (!flashcard) return;
-    $('flashcard-answer').textContent = `${flashcard.content}${flashcard.chinese_explanation ? `\n\n中文解釋: ${flashcard.chinese_explanation}` : ''}`;
+    renderRichText($('flashcard-answer'), `${flashcard.content}${flashcard.chinese_explanation ? `\n\n中文解釋:\n${flashcard.chinese_explanation}` : ''}`);
     $('flashcard-answer').hidden = false;
     $('flashcard-ratings').hidden = false;
   });
+
   document.querySelectorAll('[data-rating]').forEach((node) => node.addEventListener('click', () => ctx.action(node, async () => {
     if (!flashcard) throw new Error('No flashcard selected.');
     await schedule(flashcard.id, Number(node.dataset.rating));
     await ctx.refresh();
     showNextFlashcard();
   })));
+
   return {
     render,
+    loadSlideImage,
+    removePageImages,
     reset() {
       selectedVersion = null;
       question = null;
       flashcard = null;
+      downloadedVersionBlobs.clear();
+      updateProgressCard(false);
       document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
     }
   };

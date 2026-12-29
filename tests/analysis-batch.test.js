@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_BATCH_TEXT, MAX_PAGE_TEXT, needsImage, processDocumentPages } from '../analysis-batch.js';
+import { MAX_BATCH_TEXT, MAX_PAGE_TEXT, detectRepeatedImageNames, needsImage, processDocumentPages } from '../analysis-batch.js';
 
 const plainText = 'This is a sufficiently long lecture note with ordinary words.';
 const result = (number) => ({ number, title: 'Title', topic: '', content: 'Note', chinese_explanation: '' });
@@ -54,4 +54,57 @@ test('rejects mismatched AI pages before saving, and preserves earlier batches o
     save: async (pages) => { saved.push(...pages.map((page) => page.number)); }
   }), /did not return every requested page/);
   assert.deepEqual(saved, [1,2,3,4,5,6,7,8,9,10]);
+});
+
+test('needsImage honors text and vision modes', () => {
+  assert.equal(needsImage(`${plainText} x = y`, true, 'text'), false);
+  assert.equal(needsImage('short', false, 'text'), true);
+  assert.equal(needsImage(plainText, false, 'vision'), true);
+});
+
+test('detectRepeatedImageNames filters recurring logos while keeping unique figures', () => {
+  assert.equal(detectRepeatedImageNames([['Im0'], ['Im0']]).size, 0);
+  const repeated = detectRepeatedImageNames([
+    ['ImLogo', 'ImLogo'],
+    ['ImLogo', 'ImDiagram1'],
+    ['ImLogo'],
+    ['ImLogo', 'ImDiagram2'],
+    ['ImDiagram3']
+  ]);
+  assert.equal(repeated.has('ImLogo'), true);
+  assert.equal(repeated.has('ImDiagram1'), false);
+  assert.equal(repeated.has('ImDiagram2'), false);
+  assert.equal(repeated.has('ImDiagram3'), false);
+});
+
+test('processDocumentPages supports concurrency and continueOnError for image pages', async () => {
+  const saved = [];
+  let active = 0;
+  let maxActive = 0;
+  const outcome = await processDocumentPages({
+    count: 4,
+    done: new Set(),
+    concurrency: 2,
+    continueOnError: true,
+    onProgress() {},
+    inspect: async () => ({ text: '', useImage: true }),
+    image: async (number) => `image-${number}`,
+    analyzeText: async () => { throw new Error('unexpected text batch'); },
+    analyzeImage: async (img) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active--;
+      if (img === 'image-2') throw new Error('Empty AI response');
+      const num = Number(img.split('-')[1]);
+      return { ...result(num), has_figure: true };
+    },
+    save: async (pages) => { saved.push(...pages.map((p) => p.number)); }
+  });
+  assert.equal(maxActive, 2);
+  assert.deepEqual(saved.sort((a, b) => a - b), [1, 3, 4]);
+  assert.equal(outcome.completed, 3);
+  assert.equal(outcome.failedPages.length, 1);
+  assert.equal(outcome.failedPages[0].number, 2);
+  assert.match(outcome.failedPages[0].error, /Empty AI response/);
 });

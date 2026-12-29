@@ -1,6 +1,8 @@
 import { dailyPlan, mastery, nextExam, readingProgress, sortPages } from './study.js';
 import { setupStudyFeatures } from './revision-ui.js';
 import { applyStaticTranslations, getLang, setLang, t } from './i18n.js';
+import { renderRichText } from './rich-notes.js';
+import { compressImageToJpegBlob } from './documents.js';
 
 const LAST_EMAIL_KEY = 'study-flow-last-email';
 const $ = (id) => document.getElementById(id);
@@ -16,9 +18,13 @@ let reviews = [];
 let selectedCourse = null;
 let activeWorkspaceTab = 'pages';
 let editingPage = null;
+let pendingImageFile = null;
+let removeExistingImage = false;
+let previewObjectUrl = null;
 let editingCourse = false;
 let recovery = false;
 let features;
+const pageImageUrlCache = new Map();
 
 function message(text, isError = false) {
   const notice = $('notice');
@@ -39,6 +45,22 @@ function element(tag, text, className) {
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function openLightbox(src, title) {
+  $('lightbox-title').textContent = title || t('lightboxEyebrow');
+  $('lightbox-img').src = src;
+  $('image-viewer-dialog').showModal();
+}
+
+async function getPrivateImageUrl(path) {
+  if (!path) return null;
+  if (pageImageUrlCache.has(path)) return pageImageUrlCache.get(path);
+  const { data, error } = await client.storage.from('revision-materials').download(path);
+  if (error) throw error;
+  const url = URL.createObjectURL(data);
+  pageImageUrlCache.set(path, url);
+  return url;
 }
 
 function setView(view) {
@@ -91,6 +113,8 @@ async function useSession(session) {
     attempts = [];
     reviews = [];
     selectedCourse = null;
+    for (const url of pageImageUrlCache.values()) URL.revokeObjectURL(url);
+    pageImageUrlCache.clear();
     features?.reset();
     recovery = false;
     setView('auth');
@@ -214,21 +238,78 @@ function render() {
     const card = element('article', undefined, 'knowledge-card card');
     const header = element('div', undefined, 'knowledge-header');
     const title = element('div');
-    title.append(element('h3', page.title));
+    const h3 = element('h3');
+    renderRichText(h3, page.title);
+    title.append(h3);
     const info = [
       page.topic || t('noTopic'),
       page.source_name || t('noSource'),
       page.source_page ? t('pageNumPrefix', { n: page.source_page }) : null
     ].filter(Boolean).join(' · ');
     title.append(element('p', info));
-    header.append(title, element('span', page.completed ? t('badgeReviewed') : t('badgeToReview'), page.completed ? 'badge done' : 'badge'));
-    card.append(header, element('p', page.content, 'page-content'));
+
+    const badgeWrap = element('div');
+    if (page.has_figure || page.image_path) {
+      badgeWrap.append(element('span', `🖼 ${t('figureTag')}`, 'figure-pill'));
+    }
+    badgeWrap.append(element('span', page.completed ? t('badgeReviewed') : t('badgeToReview'), page.completed ? 'badge done' : 'badge'));
+    header.append(title, badgeWrap);
+
+    const contentNode = element('div', undefined, 'page-content');
+    renderRichText(contentNode, page.content);
+    card.append(header, contentNode);
+
     if (page.chinese_explanation) {
       const chinese = element('div', undefined, 'chinese-note');
-      chinese.append(element('strong', t('chineseHeading')), element('p', page.chinese_explanation, 'page-content'));
+      chinese.append(element('strong', t('chineseHeading')));
+      const cnContent = element('div', undefined, 'page-content');
+      renderRichText(cnContent, page.chinese_explanation);
+      chinese.append(cnContent);
       card.append(chinese);
     }
+
+    const mediaStrip = element('div', undefined, 'media-strip');
+    card.append(mediaStrip);
+
+    // Attached per-page photo (uploaded or pasted via Ctrl+V)
+    if (page.image_path) {
+      const img = document.createElement('img');
+      img.className = 'media-card-img';
+      img.alt = page.title;
+      img.loading = 'lazy';
+      mediaStrip.append(img);
+      getPrivateImageUrl(page.image_path).then((url) => {
+        if (!url || !img.isConnected) return;
+        img.src = url;
+        img.addEventListener('click', () => openLightbox(url, page.title));
+      }).catch(() => { img.remove(); });
+    }
+
     const controls = element('div', undefined, 'page-actions');
+    const hasLinkedSource = Boolean(page.version_id && page.source_page && versions.some((v) => v.id === page.version_id));
+    if (hasLinkedSource) {
+      const slideBtn = element('button', `🖼 ${t('viewSlideBtn', { n: page.source_page })}`, 'button subtle');
+      slideBtn.type = 'button';
+      slideBtn.addEventListener('click', () => action(slideBtn, async () => {
+        const existingSlide = mediaStrip.querySelector('.slide-preview-img');
+        if (existingSlide) {
+          existingSlide.remove();
+          slideBtn.textContent = `🖼 ${t('viewSlideBtn', { n: page.source_page })}`;
+          return;
+        }
+        slideBtn.textContent = t('loadingSlide');
+        const dataUrl = await features.loadSlideImage(page.version_id, page.source_page);
+        const slideImg = document.createElement('img');
+        slideImg.src = dataUrl;
+        slideImg.alt = `${page.title} (p.${page.source_page})`;
+        slideImg.className = 'media-card-img slide-preview-img';
+        slideImg.addEventListener('click', () => openLightbox(dataUrl, `${page.source_name || page.title} · p.${page.source_page}`));
+        mediaStrip.append(slideImg);
+        slideBtn.textContent = t('hideSlideBtn');
+      }));
+      controls.append(slideBtn);
+    }
+
     const edit = element('button', t('editBtn'), 'button subtle');
     edit.type = 'button';
     edit.addEventListener('click', () => openPage(page));
@@ -245,9 +326,26 @@ function render() {
   }
 }
 
+function clearPendingPreview() {
+  if (previewObjectUrl) {
+    URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = null;
+  }
+  pendingImageFile = null;
+  $('page-image-file').value = '';
+}
+
+function showPreviewImage(src) {
+  $('page-image-preview').src = src;
+  $('page-image-preview-box').hidden = false;
+}
+
 function openPage(page = null) {
   editingPage = page;
+  removeExistingImage = false;
+  clearPendingPreview();
   $('page-form').reset();
+  $('page-image-preview-box').hidden = true;
   $('page-dialog-title').textContent = page ? t('editPageTitle') : t('addPageTitle');
   $('page-title').value = page?.title || '';
   $('page-topic').value = page?.topic || '';
@@ -255,6 +353,13 @@ function openPage(page = null) {
   $('page-number').value = page?.source_page || '';
   $('page-content').value = page?.content || '';
   $('page-chinese').value = page?.chinese_explanation || '';
+  if (page?.image_path) {
+    getPrivateImageUrl(page.image_path).then((url) => {
+      if (url && editingPage?.id === page.id && !removeExistingImage && !pendingImageFile) {
+        showPreviewImage(url);
+      }
+    }).catch(() => {});
+  }
   $('page-dialog').showModal();
 }
 
@@ -284,6 +389,50 @@ function setupEvents() {
 
   document.querySelectorAll('[data-ws-tab]').forEach((btn) => {
     btn.addEventListener('click', () => setWorkspaceTab(btn.dataset.wsTab));
+  });
+
+  // Per-page image attach (file picker + Ctrl+V screenshot paste)
+  function stageImageFile(file) {
+    if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      message('Please select or paste a PNG, JPEG, or WebP image.', true);
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      message('Image must be 15 MiB or smaller.', true);
+      return;
+    }
+    clearPendingPreview();
+    pendingImageFile = file;
+    removeExistingImage = false;
+    previewObjectUrl = URL.createObjectURL(file);
+    showPreviewImage(previewObjectUrl);
+  }
+
+  $('page-image-file').addEventListener('change', () => {
+    const file = $('page-image-file').files?.[0];
+    if (file) stageImageFile(file);
+  });
+
+  $('page-dialog').addEventListener('paste', (event) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          event.preventDefault();
+          stageImageFile(file);
+          message(t('photoPasted'));
+          break;
+        }
+      }
+    }
+  });
+
+  $('page-image-remove').addEventListener('click', () => {
+    clearPendingPreview();
+    removeExistingImage = true;
+    $('page-image-preview-box').hidden = true;
   });
 
   try {
@@ -381,10 +530,30 @@ function setupEvents() {
       const title = $('page-title').value.trim();
       const content = $('page-content').value.trim();
       if (!title || !content) throw new Error(t('msgEnterTitleContent'));
+
+      let nextImagePath = editingPage?.image_path || null;
+      let oldImageToDelete = null;
+      let uploadedNewPath = null;
+
+      if (pendingImageFile) {
+        const compressed = await compressImageToJpegBlob(pendingImageFile);
+        const newPath = `${user.id}/page-images/${crypto.randomUUID()}.jpg`;
+        const up = await client.storage.from('revision-materials').upload(newPath, compressed, { contentType: 'image/jpeg' });
+        if (up.error) throw up.error;
+        uploadedNewPath = newPath;
+        if (nextImagePath) oldImageToDelete = nextImagePath;
+        nextImagePath = newPath;
+      } else if (removeExistingImage && nextImagePath) {
+        oldImageToDelete = nextImagePath;
+        nextImagePath = null;
+      }
+
       const values = {
         title, content, topic: $('page-topic').value.trim(), source_name: $('page-source').value.trim(),
         source_page: $('page-number').value ? Number($('page-number').value) : null,
-        chinese_explanation: $('page-chinese').value.trim()
+        chinese_explanation: $('page-chinese').value.trim(),
+        image_path: nextImagePath,
+        has_figure: Boolean(nextImagePath || editingPage?.has_figure)
       };
       let result;
       let resetReview = false;
@@ -398,7 +567,18 @@ function setupEvents() {
       } else {
         result = await client.from('revision_pages').insert({ ...values, owner_id: user.id, course_id: selectedCourse }).select('id').single();
       }
-      if (result.error) throw result.error;
+      if (result.error) {
+        if (uploadedNewPath) await features.removePageImages([uploadedNewPath]);
+        throw result.error;
+      }
+      if (oldImageToDelete) {
+        await features.removePageImages([oldImageToDelete]);
+        if (pageImageUrlCache.has(oldImageToDelete)) {
+          URL.revokeObjectURL(pageImageUrlCache.get(oldImageToDelete));
+          pageImageUrlCache.delete(oldImageToDelete);
+        }
+      }
+      clearPendingPreview();
       $('page-dialog').close();
       await refresh();
       message(resetReview ? t('msgPageSavedReset') : t('msgPageSaved'));
@@ -421,7 +601,7 @@ async function start() {
     get client() { return client; }, get user() { return user; }, get courses() { return courses; },
     get pages() { return pages; }, get materials() { return materials; }, get versions() { return versions; },
     get attempts() { return attempts; }, get reviews() { return reviews; }, get selectedCourse() { return selectedCourse; },
-    action, message, refresh, openPage, element
+    action, message, refresh, openPage, openLightbox, element
   });
   setupEvents();
   client.auth.onAuthStateChange((event, session) => {
