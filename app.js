@@ -1,6 +1,8 @@
 import { dailyPlan, mastery, nextExam, readingProgress, sortPages } from './study.js';
 import { setupStudyFeatures } from './revision-ui.js';
+import { applyStaticTranslations, getLang, setLang, t } from './i18n.js';
 
+const LAST_EMAIL_KEY = 'study-flow-last-email';
 const $ = (id) => document.getElementById(id);
 const config = window.STUDY_CONFIG;
 let client;
@@ -12,6 +14,7 @@ let versions = [];
 let attempts = [];
 let reviews = [];
 let selectedCourse = null;
+let activeWorkspaceTab = 'pages';
 let editingPage = null;
 let editingCourse = false;
 let recovery = false;
@@ -45,6 +48,19 @@ function setView(view) {
   $('sign-out').hidden = view === 'auth';
 }
 
+function setWorkspaceTab(tab) {
+  activeWorkspaceTab = tab;
+  document.querySelectorAll('[data-ws-tab]').forEach((btn) => {
+    const active = btn.dataset.wsTab === tab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  for (const name of ['pages', 'materials', 'attempts']) {
+    const panel = $(`ws-panel-${name}`);
+    if (panel) panel.hidden = name !== tab;
+  }
+}
+
 async function action(button, callback) {
   button.disabled = true;
   message('');
@@ -57,9 +73,12 @@ async function action(button, callback) {
   }
 }
 
-function authorized(session) {
-  return session?.user?.email?.toLowerCase() === config.allowedEmail
-    && Boolean(session.user.email_confirmed_at);
+/* Server-side RLS RPC check — avoids exposing private emails in public source code */
+async function checkAuthorized(session) {
+  if (!session?.user?.email_confirmed_at) return false;
+  const { data, error } = await client.rpc('revision_is_authorized');
+  if (error) return false;
+  return data === true;
 }
 
 async function useSession(session) {
@@ -77,11 +96,12 @@ async function useSession(session) {
     setView('auth');
     return;
   }
-  if (!authorized(session)) {
+  const ok = await checkAuthorized(session);
+  if (!ok) {
     const { error } = await client.auth.signOut({ scope: 'local' });
     if (error) throw error;
     setView('auth');
-    message('This app is restricted to the verified authorised account.', true);
+    message(t('msgUnauthorized'), true);
     return;
   }
   user = session.user;
@@ -131,7 +151,7 @@ function render() {
   list.replaceChildren();
   if (!courses.length) {
     const empty = element('div', undefined, 'empty card');
-    empty.append(element('strong', 'Your learning starts here'), element('p', 'Create your first course to organise your revision.'));
+    empty.append(element('strong', t('emptyCoursesTitle')), element('p', t('emptyCoursesDesc')));
     list.append(empty);
   }
   for (const course of courses) {
@@ -142,8 +162,8 @@ function render() {
     const top = element('div', undefined, 'course-card-top');
     top.append(element('span', '▤', 'course-icon'), element('span', '↗', 'course-arrow'));
     const heading = element('h3', course.name);
-    const exam = course.exam_date ? `Exam ${course.exam_date}` : 'Exam date not set';
-    const badge = element('div', `${coursePages.length} pages  ·  ${readingProgress(coursePages)}% reviewed`, 'course-foot');
+    const exam = course.exam_date ? t('examPrefix', { date: course.exam_date }) : t('examNotSet');
+    const badge = element('div', t('pagesReviewedFoot', { count: coursePages.length, pct: readingProgress(coursePages) }), 'course-foot');
     card.append(top, heading, element('p', exam), badge);
     card.addEventListener('click', () => {
       selectedCourse = course.id;
@@ -155,51 +175,64 @@ function render() {
   const course = courses.find((item) => item.id === selectedCourse);
   $('course-detail').hidden = !course;
   if (!course) return;
+
   const coursePages = pages.filter((page) => page.course_id === course.id && page.active);
+  const courseMaterials = materials.filter((item) => item.course_id === course.id);
+  const courseAttempts = attempts.filter((item) => item.course_id === course.id);
+  $('tab-count-pages').textContent = String(coursePages.length);
+  $('tab-count-materials').textContent = String(courseMaterials.length);
+  $('tab-count-attempts').textContent = String(courseAttempts.length);
+  setWorkspaceTab(activeWorkspaceTab);
+
   const complete = coursePages.filter((page) => page.completed).length;
   $('detail-title').textContent = course.name;
   const plan = dailyPlan(coursePages, reviews, course.exam_date);
   let countdown = '';
   if (plan.days !== null) {
     const remaining = plan.days - 1;
-    countdown = remaining < 0 ? ' (past)' : remaining === 0 ? ' (today)' : ` (${remaining} days to go)`;
+    countdown = remaining < 0 ? t('past') : remaining === 0 ? t('today') : t('daysToGo', { n: remaining });
   }
-  const exam = course.exam_date ? `Exam: ${course.exam_date}${countdown}` : 'No exam date set';
-  $('detail-meta').textContent = `${exam} · ${complete} of ${coursePages.length} pages reviewed`;
+  const exam = course.exam_date ? `${t('examPrefix', { date: course.exam_date })}${countdown}` : t('examNotSet');
+  $('detail-meta').textContent = t('detailMeta', { exam, done: complete, total: coursePages.length });
   const percentage = readingProgress(coursePages);
   $('reading-progress').textContent = `${percentage}%`;
   $('progress-bar').style.width = `${percentage}%`;
   const progress = mastery(coursePages, attempts);
   $('mastery-progress').textContent = progress.percentage === null
-    ? 'Mastery: not enough practice data yet.'
-    : `Estimated mastery: ${progress.percentage}% · ${progress.measured} of ${progress.eligible} reviewed pages assessed.`;
-  $('today-plan').textContent = `Read ${plan.reading} of ${plan.unread} remaining pages · ${plan.due} pages due for review.`
-    + (plan.days !== null && plan.days <= 0 ? ' Exam date has passed; update it in course settings.' : '');
+    ? t('masteryNone')
+    : t('masteryValue', { pct: progress.percentage, measured: progress.measured, eligible: progress.eligible });
+  $('today-plan').textContent = t('todayPlanText', { reading: plan.reading, unread: plan.unread, due: plan.due })
+    + (plan.days !== null && plan.days <= 0 ? t('examPassedHint') : '');
   features.render();
+
   const pageList = $('page-list');
   pageList.replaceChildren();
   if (!coursePages.length) {
-    pageList.append(element('div', 'No pages yet. Add a knowledge page to start.', 'empty card'));
+    pageList.append(element('div', t('noPagesYet'), 'empty card'));
   }
   for (const page of sortPages(coursePages, $('page-sort').value)) {
     const card = element('article', undefined, 'knowledge-card card');
     const header = element('div', undefined, 'knowledge-header');
     const title = element('div');
     title.append(element('h3', page.title));
-    const info = [page.topic || 'No topic', page.source_name || 'No source', page.source_page ? `Page ${page.source_page}` : null].filter(Boolean).join(' · ');
+    const info = [
+      page.topic || t('noTopic'),
+      page.source_name || t('noSource'),
+      page.source_page ? t('pageNumPrefix', { n: page.source_page }) : null
+    ].filter(Boolean).join(' · ');
     title.append(element('p', info));
-    header.append(title, element('span', page.completed ? 'Reviewed' : 'To review', page.completed ? 'badge done' : 'badge'));
+    header.append(title, element('span', page.completed ? t('badgeReviewed') : t('badgeToReview'), page.completed ? 'badge done' : 'badge'));
     card.append(header, element('p', page.content, 'page-content'));
     if (page.chinese_explanation) {
       const chinese = element('div', undefined, 'chinese-note');
-      chinese.append(element('strong', '中文解釋'), element('p', page.chinese_explanation, 'page-content'));
+      chinese.append(element('strong', t('chineseHeading')), element('p', page.chinese_explanation, 'page-content'));
       card.append(chinese);
     }
     const controls = element('div', undefined, 'page-actions');
-    const edit = element('button', 'Edit', 'button subtle');
+    const edit = element('button', t('editBtn'), 'button subtle');
     edit.type = 'button';
     edit.addEventListener('click', () => openPage(page));
-    const completeButton = element('button', page.completed ? 'Mark as not reviewed' : '✓ Mark as reviewed', page.completed ? 'button subtle' : 'button primary');
+    const completeButton = element('button', page.completed ? t('markNotReviewed') : t('markReviewed'), page.completed ? 'button subtle' : 'button primary');
     completeButton.type = 'button';
     completeButton.addEventListener('click', () => action(completeButton, async () => {
       const { error } = await client.from('revision_pages').update({ completed: !page.completed }).eq('id', page.id).select('id').single();
@@ -215,7 +248,7 @@ function render() {
 function openPage(page = null) {
   editingPage = page;
   $('page-form').reset();
-  $('page-dialog-title').textContent = page ? 'Edit page' : 'Add a page';
+  $('page-dialog-title').textContent = page ? t('editPageTitle') : t('addPageTitle');
   $('page-title').value = page?.title || '';
   $('page-topic').value = page?.topic || '';
   $('page-source').value = page?.source_name || '';
@@ -225,35 +258,60 @@ function openPage(page = null) {
   $('page-dialog').showModal();
 }
 
+function syncThemeIcon() {
+  const effective = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  $('theme-button').textContent = effective === 'dark' ? '☀' : '☾';
+}
+
 function setupTheme() {
   const stored = localStorage.getItem('study-flow-theme');
   if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored;
+  syncThemeIcon();
   $('theme-button').addEventListener('click', () => {
     const current = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     const next = current === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
     localStorage.setItem('study-flow-theme', next);
+    syncThemeIcon();
   });
 }
 
 function setupEvents() {
+  $('lang-button').addEventListener('click', () => {
+    setLang(getLang() === 'zh-Hant' ? 'en' : 'zh-Hant');
+    if (user) render();
+  });
+
+  document.querySelectorAll('[data-ws-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setWorkspaceTab(btn.dataset.wsTab));
+  });
+
+  try {
+    const savedEmail = localStorage.getItem(LAST_EMAIL_KEY);
+    if (savedEmail && !$('email').value) $('email').value = savedEmail;
+  } catch (_) {}
+
   $('login-form').addEventListener('submit', (event) => {
     event.preventDefault();
     action(event.submitter, async () => {
-      if ($('email').value.trim().toLowerCase() !== config.allowedEmail) throw new Error('Only the authorised account may sign in.');
-      const { data, error } = await client.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+      const email = $('email').value.trim();
+      try { localStorage.setItem(LAST_EMAIL_KEY, email); } catch (_) {}
+      const { data, error } = await client.auth.signInWithPassword({ email, password: $('password').value });
       if (error) throw error;
       $('password').value = '';
       await useSession(data.session);
     });
   });
+
   $('reset-request').addEventListener('click', (event) => action(event.currentTarget, async () => {
-    if ($('email').value.trim().toLowerCase() !== config.allowedEmail) throw new Error('Enter the authorised email address first.');
+    const email = $('email').value.trim();
+    if (!email) throw new Error(t('msgEnterEmail'));
     const redirect = new URL('./', window.location.href);
-    const { error } = await client.auth.resetPasswordForEmail(config.allowedEmail, { redirectTo: redirect.href });
+    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: redirect.href });
     if (error) throw error;
-    message('If this account exists, check your email for a password reset link.');
+    message(t('msgResetSent'));
   }));
+
   $('recovery-form').addEventListener('submit', (event) => {
     event.preventDefault();
     action(event.submitter, async () => {
@@ -264,41 +322,46 @@ function setupEvents() {
       const sessionResult = await client.auth.getSession();
       if (sessionResult.error) throw sessionResult.error;
       await useSession(sessionResult.data.session);
-      message('Password updated for your shared account.');
+      message(t('msgPasswordUpdated'));
     });
   });
+
   $('sign-out').addEventListener('click', (event) => action(event.currentTarget, async () => {
     const { error } = await client.auth.signOut({ scope: 'local' });
     if (error) throw error;
     await useSession(null);
-    message('Signed out.');
+    message(t('msgSignedOut'));
   }));
+
   $('new-course-button').addEventListener('click', () => {
     editingCourse = false;
     $('course-form').reset();
-    $('course-dialog-title').textContent = 'Create a course';
+    $('course-dialog-title').textContent = t('createCourseTitle');
     $('course-dialog').showModal();
   });
+
   $('edit-course-button').addEventListener('click', () => {
     const course = courses.find((item) => item.id === selectedCourse);
     if (!course) return;
     editingCourse = true;
-    $('course-dialog-title').textContent = 'Edit course';
+    $('course-dialog-title').textContent = t('editCourseTitle');
     $('course-name').value = course.name;
     $('exam-date').value = course.exam_date || '';
     document.querySelectorAll('input[name="question-type"]').forEach((input) => { input.checked = course.question_types.includes(input.value); });
     $('course-dialog').showModal();
   });
+
   $('new-page-button').addEventListener('click', () => openPage());
   $('page-sort').addEventListener('change', render);
   document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => $(button.dataset.close).close()));
+
   $('course-form').addEventListener('submit', (event) => {
     event.preventDefault();
     action(event.submitter, async () => {
       const name = $('course-name').value.trim();
       const questionTypes = [...document.querySelectorAll('input[name="question-type"]:checked')].map((input) => input.value);
-      if (!name) throw new Error('Enter a course name.');
-      if (!questionTypes.length) throw new Error('Select at least one default question type.');
+      if (!name) throw new Error(t('msgEnterCourseName'));
+      if (!questionTypes.length) throw new Error(t('msgSelectQuestionType'));
       const values = { name, exam_date: $('exam-date').value || null, question_types: questionTypes };
       const query = editingCourse
         ? client.from('revision_courses').update(values).eq('id', selectedCourse)
@@ -308,15 +371,16 @@ function setupEvents() {
       selectedCourse = data.id;
       $('course-dialog').close();
       await refresh();
-      message(editingCourse ? 'Course updated.' : 'Course created.');
+      message(editingCourse ? t('msgCourseUpdated') : t('msgCourseCreated'));
     });
   });
+
   $('page-form').addEventListener('submit', (event) => {
     event.preventDefault();
     action(event.submitter, async () => {
       const title = $('page-title').value.trim();
       const content = $('page-content').value.trim();
-      if (!title || !content) throw new Error('Enter a title and English notes.');
+      if (!title || !content) throw new Error(t('msgEnterTitleContent'));
       const values = {
         title, content, topic: $('page-topic').value.trim(), source_name: $('page-source').value.trim(),
         source_page: $('page-number').value ? Number($('page-number').value) : null,
@@ -337,13 +401,15 @@ function setupEvents() {
       if (result.error) throw result.error;
       $('page-dialog').close();
       await refresh();
-      message(resetReview ? 'Page saved. Review status was reset because the notes changed.' : 'Page saved.');
+      message(resetReview ? t('msgPageSavedReset') : t('msgPageSaved'));
     });
   });
 }
 
 async function start() {
   setupTheme();
+  applyStaticTranslations();
+  if (window.SuiteSwitcher) window.SuiteSwitcher.setLang(getLang());
   if (!window.supabase?.createClient || !config?.supabaseUrl || !config?.supabasePublishableKey) {
     message('Could not load Supabase. Check your connection and configuration, then reload.', true);
     return;

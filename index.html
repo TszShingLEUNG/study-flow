@@ -1,139 +1,360 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#171717">
-  <title>Study Flow</title>
-  <link rel="stylesheet" href="./styles.css">
+  <meta name="theme-color" content="#0b0e14">
+  <title>Study Flow — 個人溫習空間</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/shared/suite-tokens.css">
+  <link rel="stylesheet" href="./styles.css?v=20261229-1">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
   <script src="./config.js" defer></script>
+  <script src="/shared/app-switcher.js" defer></script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">S</span><span>Study Flow<small>Your revision space</small></span></div>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">S</span>
+      <span>Study Flow<small data-i18n="brandSub">個人溫習空間</small></span>
+    </div>
     <div class="header-actions">
-      <button id="theme-button" class="icon-button" type="button" aria-label="Toggle light and dark theme">◐</button>
-      <button id="sign-out" class="button subtle" type="button" hidden>Sign out</button>
+      <button id="lang-button" class="icon-button lang-button" type="button" aria-label="切換至英文">EN</button>
+      <button id="theme-button" class="icon-button" type="button" data-i18n-aria="themeAria" aria-label="切換深色與淺色模式">◐</button>
+      <button id="sign-out" class="button subtle" type="button" data-i18n="signOut" hidden>登出</button>
+      <div id="suiteSwitcher" data-suite-switcher data-current-app="study-flow" data-lang="zh-Hant"></div>
     </div>
   </header>
+
   <main class="shell">
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
     <section id="auth-view" class="auth-layout">
       <div class="intro">
-        <span class="eyebrow">YOUR PERSONAL REVISION SPACE</span>
-        <h1>Small steps.<br><span>Stronger memory.</span></h1>
-        <p>Organise your courses, build knowledge one page at a time, and prepare for exam day.</p>
-        <div class="intro-card"><span>✦</span><div><strong>Made for your learning</strong><p>English notes, with Chinese explanations whenever you need them.</p></div></div>
+        <span class="eyebrow" data-i18n="authEyebrow">YOUR PERSONAL REVISION SPACE</span>
+        <h1>
+          <span style="color: inherit;" data-i18n="authHero1">一步一頁，</span><br>
+          <span data-i18n="authHero2">記憶更紮實。</span>
+        </h1>
+        <p data-i18n="authDesc">整理每門課程講義、逐頁累積知識卡，從容迎接考試日。</p>
+        <div class="intro-card">
+          <span aria-hidden="true">✦</span>
+          <div>
+            <strong data-i18n="authFeatureTitle">為雙語溫習而設</strong>
+            <p data-i18n="authFeatureDesc">英文核心筆記，搭配重點中文解釋與間隔重複提醒。</p>
+          </div>
+        </div>
       </div>
+
       <div class="card auth-card">
-        <span class="eyebrow">WELCOME BACK</span>
-        <h2>Sign in</h2>
-        <p>Use your existing Travel-planner account.</p>
+        <span class="eyebrow" data-i18n="welcomeEyebrow">WELCOME BACK</span>
+        <h2 data-i18n="signInTitle">登入帳戶</h2>
+        <p data-i18n="signInSub">使用你的 eTravel 共用雲端帳戶登入。</p>
         <form id="login-form">
-          <label for="email">Email</label>
-          <input id="email" type="email" value="26206609@life.hkbu.edu.hk" autocomplete="username" required>
-          <label for="password">Password</label>
+          <label for="email" data-i18n="emailLabel">電郵地址</label>
+          <input id="email" type="email" autocomplete="username" data-i18n-placeholder="emailPlaceholder" placeholder="name@example.com" required>
+          <label for="password" data-i18n="passwordLabel">密碼</label>
           <input id="password" type="password" autocomplete="current-password" required>
-          <button class="button primary wide" type="submit">Sign in <span>→</span></button>
+          <button class="button primary wide" type="submit">
+            <span data-i18n="signInBtn">登入</span>
+            <span aria-hidden="true">→</span>
+          </button>
         </form>
-        <button id="reset-request" class="text-button" type="button">Forgot your password?</button>
-        <p class="fineprint">Only the authorised account can access revision data.</p>
+        <button id="reset-request" class="text-button" type="button" data-i18n="forgotBtn">忘記密碼？</button>
+        <p class="fineprint" data-i18n="authFineprint">僅限已驗證的授權帳戶存取個人溫習資料。</p>
       </div>
     </section>
+
     <section id="recovery-view" class="narrow card" hidden>
-      <span class="eyebrow">ACCOUNT RECOVERY</span>
-      <h2>Choose a new password</h2>
-      <p>This changes the password for your shared Travel-planner account too.</p>
+      <span class="eyebrow" data-i18n="recoveryEyebrow">ACCOUNT RECOVERY</span>
+      <h2 data-i18n="recoveryTitle">設定新密碼</h2>
+      <p data-i18n="recoveryDesc">此操作會同步更新你的 eTravel 共用帳戶密碼。</p>
       <form id="recovery-form">
-        <label for="new-password">New password</label>
+        <label for="new-password" data-i18n="newPasswordLabel">新密碼</label>
         <input id="new-password" type="password" autocomplete="new-password" minlength="8" required>
-        <button class="button primary wide" type="submit">Update password</button>
+        <button class="button primary wide" type="submit" data-i18n="updatePasswordBtn">更新密碼</button>
       </form>
     </section>
+
     <section id="app-view" hidden>
       <div class="welcome">
-        <div><span class="eyebrow">YOUR LEARNING DASHBOARD</span><h1>Let's make progress<span class="accent">.</span></h1><p>One page at a time. You've got this.</p></div>
-        <button id="new-course-button" class="button primary" type="button">＋ New course</button>
-      </div>
-      <div class="summary-grid">
-        <div class="summary card"><span class="summary-icon blue">▤</span><div><span>Courses</span><strong id="course-count">0</strong></div></div>
-        <div class="summary card"><span class="summary-icon green">✓</span><div><span>Pages reviewed</span><strong id="page-count">0</strong></div></div>
-        <div class="summary card"><span class="summary-icon purple">◷</span><div><span>Next exam</span><strong id="next-exam">—</strong></div></div>
-      </div>
-      <div class="section-heading"><div><span class="eyebrow">YOUR LIBRARY</span><h2>My courses</h2></div></div>
-      <div id="course-list" class="course-grid"></div>
-      <section id="course-detail" class="detail" hidden>
-        <div class="section-heading detail-heading"><div><span class="eyebrow">COURSE WORKSPACE</span><h2 id="detail-title"></h2><p id="detail-meta"></p></div><div class="toolbar"><button id="edit-course-button" class="button subtle" type="button">Edit course</button><button id="delete-course-button" class="button danger" type="button">Delete course</button><button id="new-page-button" class="button subtle" type="button">＋ Add page</button><button id="upload-button" class="button primary" type="button">＋ Upload material</button></div></div>
-        <div class="dashboard-grid">
-          <div class="card progress-card"><div class="progress-label"><span>Reading progress</span><strong id="reading-progress">0%</strong></div><div class="progress-track"><div id="progress-bar"></div></div><p id="mastery-progress"></p></div>
-          <div class="card progress-card"><div class="progress-label"><span>Today's plan</span><strong>HK time</strong></div><p id="today-plan"></p><div class="toolbar"><button id="practice-button" class="button primary" type="button">Practice</button><button id="flashcard-button" class="button subtle" type="button">Flashcards</button><button id="ask-button" class="button subtle" type="button">Ask AI</button></div></div>
+        <div>
+          <span class="eyebrow" data-i18n="dashEyebrow">YOUR LEARNING DASHBOARD</span>
+          <h1><span style="color: inherit;" data-i18n="dashTitle">今天也穩步前進</span><span class="accent">.</span></h1>
+          <p data-i18n="dashSub">一次完成一頁，持續累積實力。</p>
         </div>
-        <div class="section-heading"><div><span class="eyebrow">YOUR SOURCES</span><h3>Materials and versions</h3></div></div>
-        <div id="material-list" class="page-list"></div>
-        <section id="draft-review" hidden><div class="section-heading"><div><span class="eyebrow">MATERIAL VERSION</span><h3 id="draft-title"></h3><p id="draft-instructions"></p></div><button id="activate-version" class="button primary" type="button">Activate this version</button></div><div id="draft-pages" class="page-list"></div></section>
-        <div class="section-heading"><div><span class="eyebrow">STUDY MATERIAL</span><h3>Knowledge pages</h3></div><label class="filter-label" for="page-sort">View by <select id="page-sort"><option value="source">Source page</option><option value="topic">Topic</option></select></label></div>
-        <div id="page-list" class="page-list"></div>
-        <div class="section-heading"><div><span class="eyebrow">LEARN FROM MISTAKES</span><h3>Recent attempts</h3></div></div><div id="attempt-list" class="page-list"></div>
+        <button id="new-course-button" class="button primary" type="button" data-i18n="newCourseBtn">＋ 新增課程</button>
+      </div>
+
+      <div class="summary-grid">
+        <div class="summary card">
+          <span class="summary-icon blue" aria-hidden="true">▤</span>
+          <div><span data-i18n="statCourses">課程數</span><strong id="course-count">0</strong></div>
+        </div>
+        <div class="summary card">
+          <span class="summary-icon green" aria-hidden="true">✓</span>
+          <div><span data-i18n="statReviewed">已完成頁數</span><strong id="page-count">0</strong></div>
+        </div>
+        <div class="summary card">
+          <span class="summary-icon purple" aria-hidden="true">◷</span>
+          <div><span data-i18n="statNextExam">最近考試</span><strong id="next-exam">—</strong></div>
+        </div>
+      </div>
+
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow" data-i18n="libEyebrow">YOUR LIBRARY</span>
+          <h2 data-i18n="myCourses">我的課程</h2>
+        </div>
+      </div>
+      <div id="course-list" class="course-grid"></div>
+
+      <section id="course-detail" class="detail" hidden>
+        <div class="section-heading detail-heading">
+          <div>
+            <span class="eyebrow" data-i18n="workspaceEyebrow">COURSE WORKSPACE</span>
+            <h2 id="detail-title"></h2>
+            <p id="detail-meta"></p>
+          </div>
+          <div class="toolbar">
+            <button id="edit-course-button" class="button subtle" type="button" data-i18n="editCourse">編輯課程</button>
+            <button id="delete-course-button" class="button danger" type="button" data-i18n="deleteCourse">刪除課程</button>
+            <button id="new-page-button" class="button subtle" type="button" data-i18n="addPage">＋ 新增筆記頁</button>
+            <button id="upload-button" class="button primary" type="button" data-i18n="uploadMaterial">＋ 上傳講義</button>
+          </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="card progress-card">
+            <div class="progress-label">
+              <span data-i18n="readingProgress">閱讀進度</span>
+              <strong id="reading-progress">0%</strong>
+            </div>
+            <div class="progress-track"><div id="progress-bar"></div></div>
+            <p id="mastery-progress"></p>
+          </div>
+          <div class="card progress-card">
+            <div class="progress-label">
+              <span data-i18n="todaysPlan">今日建議計畫</span>
+              <strong data-i18n="hkTime">香港時間</strong>
+            </div>
+            <p id="today-plan"></p>
+            <div class="toolbar">
+              <button id="practice-button" class="button primary" type="button" data-i18n="practiceBtn">測驗練習</button>
+              <button id="flashcard-button" class="button subtle" type="button" data-i18n="flashcardBtn">抽認卡</button>
+              <button id="ask-button" class="button subtle" type="button" data-i18n="askAiBtn">問 AI</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Workspace Sub-Tabs for Mobile-First Navigation -->
+        <div class="workspace-tabs" role="tablist" aria-label="Course sections">
+          <button type="button" class="workspace-tab is-active" role="tab" aria-selected="true" data-ws-tab="pages">
+            <span data-i18n="tabNotes">知識筆記</span>
+            <span id="tab-count-pages" class="tab-count">0</span>
+          </button>
+          <button type="button" class="workspace-tab" role="tab" aria-selected="false" data-ws-tab="materials">
+            <span data-i18n="tabMaterials">檔案與版本</span>
+            <span id="tab-count-materials" class="tab-count">0</span>
+          </button>
+          <button type="button" class="workspace-tab" role="tab" aria-selected="false" data-ws-tab="attempts">
+            <span data-i18n="tabAttempts">練習紀錄</span>
+            <span id="tab-count-attempts" class="tab-count">0</span>
+          </button>
+        </div>
+
+        <div id="ws-panel-pages" class="workspace-panel" role="tabpanel">
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow" data-i18n="studyEyebrow">STUDY MATERIAL</span>
+              <h3 data-i18n="knowledgePages">知識頁清單</h3>
+            </div>
+            <label class="filter-label" for="page-sort">
+              <span data-i18n="viewBy">排序方式</span>
+              <select id="page-sort">
+                <option value="source" data-i18n="sortSource">按來源頁碼</option>
+                <option value="topic" data-i18n="sortTopic">按主題</option>
+              </select>
+            </label>
+          </div>
+          <div id="page-list" class="page-list"></div>
+        </div>
+
+        <div id="ws-panel-materials" class="workspace-panel" role="tabpanel" hidden>
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow" data-i18n="sourcesEyebrow">YOUR SOURCES</span>
+              <h3 data-i18n="materialsTitle">教材與版本</h3>
+            </div>
+          </div>
+          <div id="material-list" class="page-list"></div>
+          <section id="draft-review" hidden>
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow" data-i18n="versionEyebrow">MATERIAL VERSION</span>
+                <h3 id="draft-title"></h3>
+                <p id="draft-instructions"></p>
+              </div>
+              <button id="activate-version" class="button primary" type="button" data-i18n="activateVersion">啟用此版本</button>
+            </div>
+            <div id="draft-pages" class="page-list"></div>
+          </section>
+        </div>
+
+        <div id="ws-panel-attempts" class="workspace-panel" role="tabpanel" hidden>
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow" data-i18n="mistakesEyebrow">LEARN FROM MISTAKES</span>
+              <h3 data-i18n="recentAttempts">近期作答紀錄</h3>
+            </div>
+          </div>
+          <div id="attempt-list" class="page-list"></div>
+        </div>
       </section>
     </section>
   </main>
+
   <dialog id="course-dialog">
     <form id="course-form" class="dialog-body">
-      <div class="dialog-heading"><div><span class="eyebrow">COURSE SETTINGS</span><h2 id="course-dialog-title">Create a course</h2></div><button type="button" class="icon-button" data-close="course-dialog" aria-label="Close">×</button></div>
-      <label for="course-name">Course name</label><input id="course-name" maxlength="120" required placeholder="e.g. Computer Organisation">
-      <label for="exam-date">Exam date <span class="muted">(optional)</span></label><input id="exam-date" type="date">
-      <fieldset><legend>Default question types</legend><div class="check-grid"><label><input type="checkbox" name="question-type" value="multiple_choice" checked> Multiple choice</label><label><input type="checkbox" name="question-type" value="true_false" checked> True / false</label><label><input type="checkbox" name="question-type" value="short_answer" checked> Short answer</label><label><input type="checkbox" name="question-type" value="long_answer" checked> Long answer</label></div></fieldset>
-      <button class="button primary wide" type="submit">Save course</button>
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="courseSettingsEyebrow">COURSE SETTINGS</span>
+          <h2 id="course-dialog-title" data-i18n="createCourseTitle">建立新課程</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="course-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <label for="course-name" data-i18n="courseNameLabel">課程名稱</label>
+      <input id="course-name" maxlength="120" required placeholder="e.g. Computer Organisation">
+      <label for="exam-date"><span data-i18n="examDateLabel">考試日期</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <input id="exam-date" type="date">
+      <fieldset>
+        <legend data-i18n="defaultTypesLegend">預設測驗題型</legend>
+        <div class="check-grid">
+          <label><input type="checkbox" name="question-type" value="multiple_choice" checked> <span data-i18n="typeMc">選擇題</span></label>
+          <label><input type="checkbox" name="question-type" value="true_false" checked> <span data-i18n="typeTf">是非題</span></label>
+          <label><input type="checkbox" name="question-type" value="short_answer" checked> <span data-i18n="typeShort">簡答題</span></label>
+          <label><input type="checkbox" name="question-type" value="long_answer" checked> <span data-i18n="typeLong">長答題</span></label>
+        </div>
+      </fieldset>
+      <button class="button primary wide" type="submit" data-i18n="saveCourseBtn">儲存課程</button>
     </form>
   </dialog>
+
   <dialog id="upload-dialog">
     <form id="upload-form" class="dialog-body">
-      <div class="dialog-heading"><div><span class="eyebrow">DOCUMENT ANALYSIS</span><h2>Upload material</h2></div><button type="button" class="icon-button" data-close="upload-dialog" aria-label="Close">×</button></div>
-      <p>Select up to 19 PDFs or images. Each file can be up to 15 MiB and each PDF up to 100 pages. Export PowerPoint to PDF first. Text pages are analyzed in batches of up to 10; pages with sparse text, images or detected math use image analysis. Detection can miss formulas and diagrams: check the draft against the original. OpenRouter requests may incur costs; keep this page open.</p>
-      <label for="upload-material">Material</label><select id="upload-material"><option value="">New material</option></select>
-      <label for="upload-name">Name for a single new material</label><input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
-      <p>For multiple new files, each filename becomes its material name. An existing material can only be updated with one file at a time.</p>
-      <label for="upload-file">PDFs or images</label><input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple required>
-      <button class="button primary wide" type="submit">Upload and analyze</button>
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="docEyebrow">DOCUMENT ANALYSIS</span>
+          <h2 data-i18n="uploadTitle">上傳教材</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="upload-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <p data-i18n="uploadHelp"></p>
+      <label for="upload-material" data-i18n="materialSelectLabel">對應教材</label>
+      <select id="upload-material"><option value="" data-i18n="newMaterialOpt">新增教材</option></select>
+      <label for="upload-name" data-i18n="singleNameLabel">單一新教材名稱</label>
+      <input id="upload-name" maxlength="160" placeholder="e.g. Lecture 1">
+      <p data-i18n="multiFileHelp"></p>
+      <label for="upload-file" data-i18n="fileInputLabel">PDF 或圖片</label>
+      <input id="upload-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple required>
+      <button class="button primary wide" type="submit" data-i18n="uploadSubmitBtn">上傳並開始分析</button>
     </form>
   </dialog>
+
   <dialog id="practice-dialog">
     <div class="dialog-body">
-      <div class="dialog-heading"><div><span class="eyebrow">ACTIVE RECALL</span><h2>Practice</h2></div><button type="button" class="icon-button" data-close="practice-dialog" aria-label="Close">×</button></div>
-      <label for="practice-page">Reviewed knowledge page</label><select id="practice-page"></select>
-      <label for="practice-type">Question type</label><select id="practice-type"><option value="multiple_choice">Multiple choice</option><option value="true_false">True / false</option><option value="short_answer">Short answer</option><option value="long_answer">Long answer</option></select>
-      <button id="generate-question" class="button primary wide" type="button">Generate question</button>
-      <form id="answer-form" hidden><div id="question-area"></div><button class="button primary wide" type="submit">Check answer</button></form>
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="recallEyebrow">ACTIVE RECALL</span>
+          <h2 data-i18n="practiceTitle">測驗練習</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="practice-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <label for="practice-page" data-i18n="reviewedPageLabel">已完成的知識頁</label>
+      <select id="practice-page"></select>
+      <label for="practice-type" data-i18n="questionTypeLabel">題型</label>
+      <select id="practice-type">
+        <option value="multiple_choice" data-i18n="typeMc">選擇題</option>
+        <option value="true_false" data-i18n="typeTf">是非題</option>
+        <option value="short_answer" data-i18n="typeShort">簡答題</option>
+        <option value="long_answer" data-i18n="typeLong">長答題</option>
+      </select>
+      <button id="generate-question" class="button primary wide" type="button" data-i18n="generateQuestionBtn">生成題目</button>
+      <form id="answer-form" hidden>
+        <div id="question-area"></div>
+        <button class="button primary wide" type="submit" data-i18n="checkAnswerBtn">提交答案</button>
+      </form>
       <div id="answer-feedback" class="feedback" aria-live="polite" hidden></div>
     </div>
   </dialog>
-  <dialog id="flashcard-dialog"><div class="dialog-body">
-    <div class="dialog-heading"><div><span class="eyebrow">SPACED REPETITION</span><h2>Flashcard</h2></div><button type="button" class="icon-button" data-close="flashcard-dialog" aria-label="Close">×</button></div>
-    <p id="flashcard-prompt"></p><button id="reveal-flashcard" class="button subtle" type="button">Reveal answer</button><div id="flashcard-answer" class="feedback" hidden></div>
-    <div id="flashcard-ratings" class="toolbar" hidden><button type="button" class="button subtle" data-rating="0">Again</button><button type="button" class="button primary" data-rating="1">Remembered</button></div>
-  </div></dialog>
-  <dialog id="ask-dialog"><form id="ask-form" class="dialog-body">
-    <div class="dialog-heading"><div><span class="eyebrow">ASK ABOUT YOUR NOTES</span><h2>Ask AI</h2></div><button type="button" class="icon-button" data-close="ask-dialog" aria-label="Close">×</button></div>
-    <p>Answers are based on one reviewed page and may be imperfect. Questions are not saved.</p>
-    <label for="ask-page">Reviewed knowledge page</label><select id="ask-page"></select>
-    <label for="ask-question">Your question</label><textarea id="ask-question" rows="4" maxlength="4000" required></textarea>
-    <button class="button primary wide" type="submit">Ask</button><div id="ask-answer" class="feedback" aria-live="polite" hidden></div>
-  </form></dialog>
-  <dialog id="page-dialog">
-    <form id="page-form" class="dialog-body">
-      <div class="dialog-heading"><div><span class="eyebrow">KNOWLEDGE PAGE</span><h2 id="page-dialog-title">Add a page</h2></div><button type="button" class="icon-button" data-close="page-dialog" aria-label="Close">×</button></div>
-      <label for="page-title">Title</label><input id="page-title" maxlength="160" required>
-      <label for="page-topic">Topic <span class="muted">(optional)</span></label><input id="page-topic" maxlength="120">
-      <label for="page-source">Source or lecture <span class="muted">(optional)</span></label><input id="page-source" maxlength="160" placeholder="e.g. Lecture 1">
-      <label for="page-number">Page / slide number <span class="muted">(optional)</span></label><input id="page-number" type="number" min="1" max="100000">
-      <label for="page-content">English notes</label><textarea id="page-content" rows="6" required></textarea>
-      <label for="page-chinese">Chinese explanation <span class="muted">(optional)</span></label><textarea id="page-chinese" rows="4" placeholder="重要詞彙或概念的中文解釋"></textarea>
-      <button class="button primary wide" type="submit">Save page</button>
+
+  <dialog id="flashcard-dialog">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="srEyebrow">SPACED REPETITION</span>
+          <h2 data-i18n="flashcardTitle">間隔重複抽認卡</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="flashcard-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <p id="flashcard-prompt"></p>
+      <button id="reveal-flashcard" class="button subtle" type="button" data-i18n="revealAnswerBtn">顯示答案</button>
+      <div id="flashcard-answer" class="feedback" hidden></div>
+      <div id="flashcard-ratings" class="toolbar" hidden>
+        <button type="button" class="button subtle" data-rating="0" data-i18n="rateAgain">重來 (Again)</button>
+        <button type="button" class="button primary" data-rating="1" data-i18n="rateRemembered">記住了 (Remembered)</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="ask-dialog">
+    <form id="ask-form" class="dialog-body">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="askEyebrow">ASK ABOUT YOUR NOTES</span>
+          <h2 data-i18n="askTitle">問 AI 助教</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="ask-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <p data-i18n="askHelp"></p>
+      <label for="ask-page" data-i18n="reviewedPageLabel">已完成的知識頁</label>
+      <select id="ask-page"></select>
+      <label for="ask-question" data-i18n="yourQuestionLabel">你的問題</label>
+      <textarea id="ask-question" rows="4" maxlength="4000" required></textarea>
+      <button class="button primary wide" type="submit" data-i18n="askSubmitBtn">提問</button>
+      <div id="ask-answer" class="feedback" aria-live="polite" hidden></div>
     </form>
   </dialog>
+
+  <dialog id="page-dialog">
+    <form id="page-form" class="dialog-body">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow" data-i18n="pageEyebrow">KNOWLEDGE PAGE</span>
+          <h2 id="page-dialog-title" data-i18n="addPageTitle">新增知識頁</h2>
+        </div>
+        <button type="button" class="icon-button" data-close="page-dialog" data-i18n-aria="closeAria" aria-label="關閉視窗">×</button>
+      </div>
+      <label for="page-title" data-i18n="pageTitleLabel">標題</label>
+      <input id="page-title" maxlength="160" required>
+      <label for="page-topic"><span data-i18n="topicLabel">主題</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <input id="page-topic" maxlength="120">
+      <label for="page-source"><span data-i18n="sourceLabel">來源或講義</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <input id="page-source" maxlength="160" placeholder="e.g. Lecture 1">
+      <label for="page-number"><span data-i18n="pageNumberLabel">頁碼／投影片編號</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <input id="page-number" type="number" min="1" max="100000">
+      <label for="page-content" data-i18n="englishNotesLabel">英文筆記內容</label>
+      <textarea id="page-content" rows="6" required></textarea>
+      <label for="page-chinese"><span data-i18n="chineseExpLabel">中文重點解釋</span> <span class="muted" data-i18n="optional">（選填）</span></label>
+      <textarea id="page-chinese" rows="4" placeholder="重要詞彙或概念的中文解釋"></textarea>
+      <button class="button primary wide" type="submit" data-i18n="savePageBtn">儲存筆記頁</button>
+    </form>
+  </dialog>
+
   <noscript>JavaScript is required to use Study Flow.</noscript>
 </body>
 </html>
